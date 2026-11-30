@@ -813,88 +813,44 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
 
 
 def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
-    """Each person's biggest lifts: the budget lines they're responsible for (their own lines, half of shared lines
-    and their share of big expenses), how much of each they carried, who actually paid, and what Settle up shows
-    has been paid back. Card payments, transfers and Don't-count charges are left out."""
+    """Each person's top three lifts of the month: what they end up carrying once Settle up evens out who paid,
+    on budget lines (expected) or off them (unexpected), including their share of big expenses.
+    A line counts toward whoever it belongs to, whichever account paid; charges with no owner count toward whoever paid."""
     res = L.compute(mo)
     plan = L.plan_for(mo)
-    other = {"zuha": "aneeq", "aneeq": "zuha"}
     lifts = {"zuha": [], "aneeq": []}
-    allotted = {"zuha": 0.0, "aneeq": 0.0}
     for r in res["cats"]:
         c = r["cat"]
-        if L.is_excluded(c):
+        if L.is_excluded(c) or r["all"] < .5:
             continue
-        owner = L.rules["category"].get(c)
+        expected = c in plan and float(plan.get(c) or 0) > 0 and c != "Unexpected Kharcha"
+        paid_all = sum(v for v in r["paid"].values()) or 1.0
         for who in ("zuha", "aneeq"):
-            share = 1.0 if owner == who else .5 if owner == "shared" or L.plan["groups"].get(c) == DEFAULT_SECTION and owner not in ("zuha", "aneeq") else 0.0
-            if not share:
-                continue
-            amt = r[who] + r["shared"] / 2 if owner != who else r["all"]
-            bud = float(plan.get(c) or 0) * share
-            allotted[who] += bud
+            amt = r[who] + r["shared"] / 2 + r["none"] * (r["paid"].get(who, 0) + r["paid"].get("shared", 0) / 2) / paid_all
             if amt >= .5:
-                lifts[who].append({"line": c, "amt": amt, "budget": bud, "shared": share < 1,
-                                   "self": r["paid"].get(who, 0) * share + r["paid"].get("shared", 0) / 2 * share,
-                                   "fronted": r["paid"].get(other[who], 0) * share})
+                lifts[who].append({"line": c, "amt": amt, "expected": expected, "budget": float(plan.get(c) or 0)})
     for p in L.projects:
         tot = {"zuha": 0.0, "aneeq": 0.0}
-        paid = {"zuha": 0.0, "aneeq": 0.0}
         for t in L.month_txns(mo, with_deductions=False):
-            if L.proj_of(t) is p or (L.proj_of(t) or {}).get("id") == p.get("id"):
+            if (L.proj_of(t) or {}).get("id") == p.get("id"):
                 z = L.tx_z_share(t, p)
                 tot["zuha"] += z
                 tot["aneeq"] += t["spend"] - z
-                pay = L.payer_of(t)
-                if pay in paid:
-                    paid[pay] += t["spend"]
         for who in ("zuha", "aneeq"):
             if tot[who] >= .5:
-                frac = tot[who] / max(tot["zuha"] + tot["aneeq"], .01)
-                lifts[who].append({"line": "★ " + p["name"], "amt": tot[who], "budget": 0.0, "shared": True,
-                                   "self": paid[who] * frac, "fronted": paid[other[who]] * frac})
-    sr = next((r for r in L.settle_rows() if r["month"] == mo), None)
-    exp = sum(abs(t["spend"]) for t in L.transfers(mo) if t.get("expected") and t["dir"] == "aneeq")
-
-    def row(x, who):
-        bits = []
-        if x["self"] >= .5:
-            bits.append(f'{PEOPLE[who]} paid {m(min(x["self"], x["amt"]))}')
-        if x["fronted"] >= .5:
-            amt = m(min(x["fronted"], x["amt"]))
-            bits.append(f'Aneeq paid {amt}, taken off what he owes Zuha' if who == "zuha" else f'Zuha paid {amt}, added to what he owes her')
-        label = e(x["line"]) + (' <span style="opacity:.6">(half)</span>' if x["shared"] and not x["line"].startswith("★") else "")
-        bud = f' of {m(x["budget"])}' if x["budget"] >= .5 else ""
-        return (f'<div class="rowline"><span>{label}<span style="display:block;font-size:11px;color:var(--muted)">{e(" · ".join(bits))}</span></span>'
-                f'<span><b class="num">{m(x["amt"])}</b><span class="lg-muted" style="font-size:12px">{bud}</span></span></div>')
-
+                lifts[who].append({"line": "★ " + p["name"], "amt": tot[who], "expected": True, "budget": 0.0})
     cols = []
     for who in ("zuha", "aneeq"):
         top = sorted(lifts[who], key=lambda x: -x["amt"])[:n]
-        carried = sum(x["amt"] for x in lifts[who])
-        rows = "".join(row(x, who) for x in top)
-        settle = ""
-        if sr and sr["gross"] >= .5:
-            sent_txt = m(sr["he_sent"]) + (" (incl. " + m(exp) + " expected)" if exp >= .5 else "")
-            owe = sr["running"]
-            end = (f'still owes {m(owe)}' if owe >= 1 else f'has {m(-owe)} credit' if owe <= -1 else 'all settled')
-            if who == "aneeq":
-                settle = (f'<div class="rowline" style="border-top:1px dashed var(--line)"><span><b>Paid off through Settle up</b>'
-                          f'<span style="display:block;font-size:11px;color:var(--muted)">Zuha fronted {m(sr["gross"])} of his share; he sent {sent_txt}; {end}</span></span>'
-                          f'<span><b class="num">{m(sr["he_sent"])}</b></span></div>')
-            else:
-                settle = (f'<div class="rowline" style="border-top:1px dashed var(--line)"><span><b>Fronted for Aneeq</b>'
-                          f'<span style="display:block;font-size:11px;color:var(--muted)">his share she paid; he sent {sent_txt} back; {end}</span></span>'
-                          f'<span><b class="num">{m(sr["gross"])}</b></span></div>')
+        rows = "".join(
+            f'<div class="rowline"><span>{e(x["line"])}<span style="display:block;font-size:11px;color:var(--muted)">'
+            f'{"budgeted" if x["expected"] else "unexpected"}</span></span><span><b class="num">{m(x["amt"])}</b></span></div>'
+            for x in top)
         cols.append(f'<div class="lg-card"><span class="lg-eyebrow"><span class="dot d-{who}"></span>{PEOPLE[who]}&#39;s big lifts</span>'
-                    + (rows or f'<span class="lg-muted" style="font-size:13px">No spending on {PEOPLE[who]}&#39;s lines yet this month.</span>')
-                    + settle
-                    + f'<div class="lg-muted" style="font-size:12px;margin-top:6px">{m(carried)} carried on {PEOPLE[who]}&#39;s lines and share of shared · '
-                      f'{m(allotted[who])} allotted in the budget</div></div>')
+                    + (rows or f'<span class="lg-muted" style="font-size:13px">Nothing carried yet this month.</span>') + '</div>')
     return (f'<div class="lg-two" style="margin-top:12px">{"".join(cols)}</div>'
-            '<p class="lg-note">Big lifts: the lines each of you is responsible for (your own lines, half of shared lines, your share of '
-            'big expenses), largest first. A line counts as your lift even when the other paid it, because Settle up squares it: '
-            'what Aneeq pays on Zuha&#39;s lines comes off what he owes her, and what Zuha pays on his lines is added to it.</p>')
+            '<p class="lg-note">What each of you carries once Settle up evens out who paid: your own lines, half of shared lines and '
+            'big expenses, budgeted or not. A charge with no owner counts toward whoever paid it.</p>')
 
 
 def review_box(groups: list[dict], needs_person: int, not_on_line: int, dups: int = 0) -> str:
