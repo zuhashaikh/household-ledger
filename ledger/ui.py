@@ -27,6 +27,7 @@ h1,h2,h3{font-family:var(--display)!important;letter-spacing:-.01em;color:var(--
 .lg-month{font-family:var(--display);font-size:44px;font-weight:700;color:var(--ink);line-height:1;letter-spacing:-.025em;margin:18px 0 14px}
 .lg-h2{font-family:var(--display);font-size:19px;font-weight:700;color:var(--ink);margin:22px 0 8px}
 .lg-muted{color:var(--muted)}
+.lg-rules{margin:0;padding-left:18px;font-size:14px;line-height:1.5}.lg-rules li{margin:3px 0}
 .lg-note{color:var(--muted);font-size:13px;margin:8px 0 0;max-width:72ch}
 .num{font-variant-numeric:tabular-nums}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px}

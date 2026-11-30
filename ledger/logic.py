@@ -29,8 +29,6 @@ OWN_TRANSFER = re.compile(r"\bonline transfer\b|\btransfer (to|from) (sav|chk|ch
                           r"\bxfer\b|moneyline", re.I)
 # Money between Zuha and Aneeq, as it appears on each side. It is counted once, on Zuha's accounts.
 SPOUSE_NAME = {"zuha": re.compile(r"zuha|shaikh", re.I), "aneeq": re.compile(r"aneeq|cheema", re.I)}
-# Payees whose money always goes to one line, whatever else was remembered. Zelle to Daheem Din = couple's therapy.
-FIXED_PAYEE_LINE = [(re.compile(r"daheem\s*din", re.I), "Couple's Therapy")]
 MONEY_MOVE = re.compile(r"zelle|transfer|xfer|venmo|cash app|paypal\s*\*?\s*(transfer|inst xfer)", re.I)
 # A credit that undoes an earlier charge: a reversed or returned Zelle, a cancelled payment, a chargeback.
 REVERSAL = re.compile(r"revers|returned|\breturn\b|cancel|chargeback|refund|credit adj", re.I)
@@ -435,11 +433,19 @@ class Ledger:
         return g if any(k == g for k, _ in SECTIONS) else "other"
 
     # ---------- classification ----------
+    def payee_rules(self) -> list[dict]:
+        """Payees whose money always goes to one line, over anything remembered for the merchant.
+        Default: Zelle to Daheem Din is couple's therapy."""
+        r = self.rules.get("payee_line")
+        if r is None:
+            r = [{"match": "daheem din", "line": "Couple's Therapy"}]
+        return [x for x in r if x and x.get("match") and x.get("line")]
+
     def fixed_line(self, t: dict) -> str | None:
         if t.get("synthetic") or t.get("spend", 0) <= 0:
             return None
-        d = str(t.get("desc") or "")
-        return next((line for pat, line in FIXED_PAYEE_LINE if pat.search(d)), None)
+        d = re.sub(r"\s+", " ", str(t.get("desc") or "").lower())
+        return next((x["line"] for x in self.payee_rules() if re.sub(r"\s+", " ", str(x["match"]).lower().strip()) in d), None)
 
     def pat_cat(self, t: dict) -> str | None:
         d = str(t.get("desc") or "").lower().replace("-", "")

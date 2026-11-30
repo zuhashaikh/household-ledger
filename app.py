@@ -30,7 +30,7 @@ DEFAULT_PEOPLE = {"zuha": "zuha.m.shaikh@gmail.com", "aneeq": "aneeqc@gmail.com"
 
 PAGES = ["This month", "Big-ticket fund", "Settle up", "Manage"]
 MAIN = PAGES[:3]
-MANAGE = ["Budget lines", "Bank sync"]
+MANAGE = ["Budget lines", "Rules", "Bank sync"]
 # The three colours used everywhere: purple = Zuha, blue = Aneeq, gold = Shared.
 WHO_NAME = {"zuha": "🟣 Zuha", "aneeq": "🔵 Aneeq", "shared": "🟡 Shared"}
 WHO_OPTS = [""] + list(WHO_NAME.values())
@@ -1029,9 +1029,119 @@ def page_statements(L: Ledger, d: dict, person: str):
                                    mime="application/pdf", key=f"dl-{s['id']}")
 
 
-def page_rules(L: Ledger, d: dict):
-    html('<div class="lg-h2" style="margin-top:4px">Rules</div>')
+def rules_summary(L: Ledger) -> str:
+    """Every rule the app follows, in plain English, grouped by what it decides."""
+    e, m = ui.e, money
     rules = L.rules
+    pnames = {p["id"]: p["name"] for p in L.projects}
+
+    def day(n):
+        n = int(n)
+        return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+    def q(x):
+        return f'&ldquo;{e(str(x))}&rdquo;'
+
+    def more(items, n=6):
+        return items[:n] + ([f'…and {len(items) - n} more, listed below'] if len(items) > n else [])
+
+    groups = []
+    between = [f'A transfer whose description contains {q(c["match"])} is money from <b>{e(PEOPLE.get(c["from"], c["from"]))}</b> '
+               f'to {"Zuha" if c["from"] == "aneeq" else "Aneeq"}. It&#39;s counted once, on Zuha&#39;s accounts.' for c in rules.get("contrib") or []]
+    between += [f'{e(PEOPLE.get(x["from"], x["from"]))} sends <b>{m(float(x["amount"]))}</b>'
+                + (f' for {e(x["for_line"])}' if x.get("for_line") else "") + f' on the {day(x.get("day") or 31)} of every month'
+                + (f' (from {e(month_label(x["start"]))})' if x.get("start") else "")
+                + '. Until it shows up from the bank it counts as <i>expected</i>; when the real one arrives it replaces the expected one, never both.'
+                for x in L.expected_transfers()]
+    between += [f'A transfer from {e(PEOPLE.get(x.get("from") or "aneeq", "Aneeq"))} of <b>{m(float(x["amount"]))}</b>'
+                + (f' ({e(x["label"])})' if x.get("label") else "") + ' never counts in Settle up.' for x in L.not_settle_amounts()]
+    between += ['Money marked <b>Zuha&#39;s income</b> or <b>Not between us</b> never counts in Settle up.',
+                'Money Aneeq sends pays, in order: anything owed from earlier months, Regulars, his half of Extras and big '
+                'expenses, other charges, then money Zuha sent him. Beyond that it covers more of that month&#39;s Extras, '
+                'then Extras Zuha paid in earlier months while the big-ticket fund is short. Anything left is credit for next month.']
+    groups.append(("Money between you", between))
+
+    line = ['A charge goes to the first of these that applies: a line you picked for that one charge, a payee rule, '
+            'a remembered merchant, a store rule, a merchant rule, then the bank&#39;s own category.']
+    line += [f'Anything paid to {q(x["match"])} always goes to <b>{e(x["line"])}</b>.' for x in L.payee_rules()]
+    line += [f'{e(x.get("label") or x["match"])} payments are split between {", ".join("<b>" + e(c) + "</b>" for c in x["lines"])} '
+             '(a payment equal to one line&#39;s budget goes to that line alone).' for x in L.split_rules()]
+    line += more([f'{e(r.get("label") or r["match"])} goes to <b>{e(r["cat"])}</b>' + (f' (except {e(r.get("notLabel") or r["not"])})' if r.get("not") else "") + '.'
+                  for r in rules.get("patcat") or [] if r.get("match") and r.get("cat")])
+    line += [f'Descriptions matching {q(x["match"])} always count toward the big expense <b>★ {e(pnames.get(x["project"], ""))}</b>.' for x in L.proj_rules()]
+    nlearn = len(rules.get("learn") or {})
+    if nlearn:
+        line.append(f'{nlearn} merchant{"s are" if nlearn != 1 else " is"} remembered from changes you made on This month (listed below).')
+    groups.append(("Which line a charge goes to", line))
+
+    who = [f'Charges on <b>{e(a)}</b> are paid by {e(PEOPLE.get(p, p) if p != "shared" else "both of you (joint)")}.' for a, p in sorted(rules.get("payer", {}).items())]
+    owners = {}
+    for c, p in sorted((rules.get("category") or {}).items()):
+        owners.setdefault(p, []).append(c)
+    who += [f'{e(PEOPLE.get(p, p))}&#39;s lines: {e(", ".join(cs))}.' for p, cs in owners.items()]
+    who.append('Extras lines are shared 50:50. A charge&#39;s person comes from: a choice for that one charge, a remembered merchant, '
+               'a merchant rule, an account rule, then the line&#39;s owner.')
+    groups.append(("Whose budget a charge counts toward", who))
+
+    when = [f'{e(x.get("label") or x["match"])} charges on or after the {day(x.get("from_day") or 20)} count in the next month.' for x in L.shift_rules()]
+    when += [f'<b>{e(x["line"])}</b> is counted as spent every month from {e(PEOPLE.get(x.get("who") or "zuha"))}&#39;s pay'
+             + (f' ({m(float(x["amount"]))})' if x.get("amount") else " (that month&#39;s budget)") + ', without a statement.' for x in L.deductions()]
+    when.append('A refund counts on the same line, and in the same month, as the charge it undoes.')
+    groups.append(("When and how much counts", when))
+
+    groups.append(("Never counted as spending (built in)", [
+        'Credit card payments: the purchases are already counted from the card&#39;s own statement.',
+        'Transfers between your own accounts, and the other side of money between you on Aneeq&#39;s accounts.',
+        'Lines named like income, paycheck, deposit, transfer or payment, unless you made them a budget line. '
+        'Anything you set to 🚫 Don&#39;t count.']))
+
+    out = []
+    for title, items in groups:
+        if items:
+            out.append(f'<div class="lg-eyebrow" style="margin:14px 0 4px">{e(title)}</div><ul class="lg-rules">'
+                       + "".join(f"<li>{x}</li>" for x in items) + "</ul>")
+    return '<div class="lg-card">' + "".join(out) + "</div>"
+
+
+def page_rules(L: Ledger, d: dict):
+    html('<div class="lg-h2" style="margin-top:4px">Rules in effect</div>'
+         '<p class="lg-note" style="margin:0 0 10px">Everything the app follows when it sorts a charge or works out Settle up. '
+         'Change any of them in the tables below and press <b>Save rules</b>.</p>')
+    html(rules_summary(L))
+    html('<div class="lg-h2">Change the rules</div>')
+    rules = L.rules
+    lines_all = L.budget_lines()
+
+    st.markdown("**Expected every month** (money one of you sends the other on a set day; counted as expected until the real transfer shows up)")
+    xdf = pd.DataFrame([{"From": PEOPLE.get(x["from"], x["from"]), "Amount": float(x["amount"]), "Day": int(x.get("day") or 31),
+                         "For line": x.get("for_line") or "", "Starting": x.get("start") or ""} for x in L.expected_transfers()],
+                       columns=["From", "Amount", "Day", "For line", "Starting"])
+    xed = st.data_editor(xdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-expected",
+                         column_config={"From": st.column_config.SelectboxColumn(options=["Aneeq", "Zuha"]),
+                                        "Amount": st.column_config.NumberColumn(format="$%.2f", min_value=0),
+                                        "Day": st.column_config.NumberColumn(min_value=1, max_value=31, step=1, help="Day of the month it's due"),
+                                        "For line": st.column_config.SelectboxColumn(options=[""] + lines_all),
+                                        "Starting": st.column_config.TextColumn(help="First month, as YYYY-MM, e.g. 2026-11")})
+
+    st.markdown("**Never counted in Settle up** (transfers of exactly this amount, within $1)")
+    ndf = pd.DataFrame([{"From": PEOPLE.get(x.get("from") or "aneeq"), "Amount": float(x["amount"]), "What it is": x.get("label") or ""}
+                        for x in L.not_settle_amounts()], columns=["From", "Amount", "What it is"])
+    ned = st.data_editor(ndf, hide_index=True, width="stretch", num_rows="dynamic", key="r-notsettle",
+                         column_config={"From": st.column_config.SelectboxColumn(options=["Aneeq", "Zuha"]),
+                                        "Amount": st.column_config.NumberColumn(format="$%.2f", min_value=0)})
+
+    st.markdown("**Payees that always go to one line** (wins over remembered merchants)")
+    pldf = pd.DataFrame([{"Paid to (description contains)": x["match"], "Line": x["line"]} for x in L.payee_rules()],
+                        columns=["Paid to (description contains)", "Line"])
+    pled = st.data_editor(pldf, hide_index=True, width="stretch", num_rows="dynamic", key="r-payee",
+                          column_config={"Line": st.column_config.SelectboxColumn(options=lines_all)})
+
+    st.markdown("**Split between lines** (one payment that covers more than one line)")
+    spdf = pd.DataFrame([{"Name": x.get("label") or "", "Description matches": x["match"], "Lines": ", ".join(x["lines"])} for x in L.split_rules()],
+                        columns=["Name", "Description matches", "Lines"])
+    sped = st.data_editor(spdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-split",
+                          column_config={"Lines": st.column_config.TextColumn(help="Line names separated by commas, exactly as on Budget lines"),
+                                         "Description matches": st.column_config.TextColumn(help="Words from the description; use | between alternatives")})
     st.caption("Colours: 🟣 Zuha · 🔵 Aneeq · 🟡 Shared. A charge's person comes from the first match: a one-off choice, "
                "a remembered merchant, an older merchant rule, an account rule, then the line's owner.")
 
@@ -1129,6 +1239,24 @@ def page_rules(L: Ledger, d: dict):
         name_id = {v: k for k, v in pnames.items()}
         r["projrule"] = [{"match": str(x["Description matches"]).strip().lower(), "project": name_id[x["Big expense"]]}
                          for _, x in pred.iterrows() if str(x["Description matches"] or "").strip() and x["Big expense"] in name_id]
+        def num(v):
+            try:
+                v = float(v)
+                return v if v == v else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+        r["expected"] = [{"from": str(x["From"]).lower(), "amount": num(x["Amount"]), "day": int(num(x["Day"]) or 31),
+                          **({"for_line": x["For line"]} if x["For line"] else {}),
+                          **({"start": str(x["Starting"]).strip()} if str(x["Starting"] or "").strip() else {})}
+                         for _, x in xed.iterrows() if x["From"] and num(x["Amount"])]
+        r["not_settle"] = [{"from": str(x["From"] or "Aneeq").lower(), "amount": num(x["Amount"]),
+                            **({"label": str(x["What it is"]).strip()} if str(x["What it is"] or "").strip() else {})}
+                           for _, x in ned.iterrows() if num(x["Amount"])]
+        r["payee_line"] = [{"match": str(x["Paid to (description contains)"]).strip().lower(), "line": x["Line"]}
+                           for _, x in pled.iterrows() if str(x["Paid to (description contains)"] or "").strip() and x["Line"]]
+        r["split"] = [{"match": str(x["Description matches"]).strip().lower(), "label": str(x["Name"] or "").strip() or str(x["Description matches"]),
+                       "lines": [c.strip() for c in str(x["Lines"] or "").split(",") if c.strip()]}
+                      for _, x in sped.iterrows() if str(x["Description matches"] or "").strip() and str(x["Lines"] or "").strip()]
         r["shift"] = [{"match": str(x["Merchant contains"]).strip().lower(), "from_day": int(x["From day"] or 20)}
                       for _, x in shed.iterrows() if str(x["Merchant contains"] or "").strip() and x["From day"] == x["From day"]]
         r["learn"] = {}
@@ -1231,12 +1359,13 @@ def main():
         sub = st.session_state["manage"]
         if sub == "Bank sync":
             page_statements(L, d, person)
+        elif sub == "Rules":
+            page_rules(L, d)
         elif not m:
             st.info("Add a statement or sync your banks to get started.")
         else:
             page_budget(L, m, person)
-            with st.expander("Rules: accounts, store rules, merchant rules"):
-                page_rules(L, d)
+            html('<p class="lg-note">Rules that decide where each charge goes, and how money between you counts, are on the <b>Rules</b> tab.</p>')
     elif page == "Big-ticket fund":
         page_fund(L, m)
     elif page == "Settle up":
