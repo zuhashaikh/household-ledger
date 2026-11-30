@@ -1,6 +1,8 @@
 """Look and feel: the ledger page's palette, type and components, rendered as HTML inside Streamlit."""
 from __future__ import annotations
 
+import re
+
 from html import escape
 
 from .logic import DEFAULT_SECTION, PAYER_LABEL, PEOPLE, SECTIONS, Ledger, month_label
@@ -839,12 +841,32 @@ def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
         for who in ("zuha", "aneeq"):
             if tot[who] >= .5:
                 lifts[who].append({"line": "★ " + p["name"], "amt": tot[who], "expected": True, "budget": 0.0})
+    # What the charges on each line were, biggest first, so "Other" and other unexpected lines say what they are.
+    descs: dict[str, list] = {}
+    for t in L.month_txns(mo, with_deductions=True, split=False):
+        if t.get("spend", 0) > 0 and not L.contrib_of(t) and not L.proj_of(t):
+            descs.setdefault(L.cat_of(t), []).append(t)
+
+    def what(c: str) -> str:
+        ts = sorted(descs.get(c, []), key=lambda t: -t["spend"])
+        name = lambda d: re.sub(r"\s+(on \d{1,2}/\d{1,2}.*|ref\b.*|#\s*\d+.*|\d{4,}.*)$", "", str(d), flags=re.I).strip()[:34]
+        return " · ".join(f'{name(t["desc"])} {m(t["spend"])}' for t in ts[:2]) + (f" · +{len(ts) - 2} more" if len(ts) > 2 else "")
+
     cols = []
     for who in ("zuha", "aneeq"):
         top = sorted(lifts[who], key=lambda x: -x["amt"])[:n]
+        for x in top:
+            if not x["line"].startswith("★"):
+                x["what"] = what(x["line"])
+            if x["line"] in ("Other", "Uncategorized") and descs.get(x["line"]):
+                top_t = max(descs[x["line"]], key=lambda t: t["spend"])
+                nm = re.sub(r"\s+(on \d{1,2}/\d{1,2}.*|ref\b.*|#\s*\d+.*|\d{4,}.*)$", "", top_t["desc"], flags=re.I).strip()[:40]
+                more_n = len(descs[x["line"]]) - 1
+                x["label"] = f"Other: {nm}" + (f" and {more_n} more" if more_n else "")
         rows = "".join(
-            f'<div class="rowline"><span>{e(x["line"])}<span style="display:block;font-size:11px;color:var(--muted)">'
-            f'{"budgeted" if x["expected"] else "unexpected"}</span></span><span><b class="num">{m(x["amt"])}</b></span></div>'
+            f'<div class="rowline"><span>{e(x.get("label") or x["line"])}<span style="display:block;font-size:11px;color:var(--muted)">'
+            f'{"budgeted" if x["expected"] else "unexpected"}' + (f' · {e(x["what"])}' if x.get("what") and not x["expected"] else "")
+            + f'</span></span><span><b class="num">{m(x["amt"])}</b></span></div>'
             for x in top)
         cols.append(f'<div class="lg-card"><span class="lg-eyebrow"><span class="dot d-{who}"></span>{PEOPLE[who]}&#39;s big lifts</span>'
                     + (rows or f'<span class="lg-muted" style="font-size:13px">Nothing carried yet this month.</span>') + '</div>')
