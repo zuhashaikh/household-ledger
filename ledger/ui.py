@@ -124,10 +124,12 @@ def e(s) -> str:
     return escape(str(s if s is not None else ""))
 
 
-def header(person: str, title: str = "Gherbaar - Zuha & Aneeq") -> str:
+def header(person: str, title: str = "Gherbaar - Zuha & Aneeq", sync: tuple[str, bool] | None = None) -> str:
+    sync_html = (f'<span style="color:var(--{"muted" if sync[1] else "bad"})">{"" if sync[1] else "⚠ "}{e(sync[0])}</span>' if sync else "")
     return (f'<div class="lg-title">{e(title)}</div>'
             '<div class="lg-legend" style="margin:0 0 4px"><span><span class="dot d-zuha"></span>Zuha</span>'
-            '<span><span class="dot d-aneeq"></span>Aneeq</span><span><span class="dot d-shared"></span>Shared</span></div>')
+            '<span><span class="dot d-aneeq"></span>Aneeq</span><span><span class="dot d-shared"></span>Shared</span>'
+            f'{sync_html}</div>')
 
 
 def summary(L: Ledger, mo: str) -> str:
@@ -147,16 +149,17 @@ def summary(L: Ledger, mo: str) -> str:
     paid = {w: res["paid"][w] + joint for w in ("zuha", "aneeq")}
     carried = {"zuha": paid["zuha"] - sent["aneeq"] + sent["zuha"], "aneeq": paid["aneeq"] - sent["zuha"] + sent["aneeq"]}
     other = {"zuha": "aneeq", "aneeq": "zuha"}
+    exp_amt = sum(abs(t["spend"]) for t in L.transfers(mo) if t.get("expected"))
 
     def cell(who, name, bank):
         bits = [f'Paid {m(paid[who])} from {bank}' + (f' and pay' if pay[who] else "")]
         if sent[who] >= .5:
-            bits.append(f'+ {m(sent[who])} sent to {PEOPLE[other[who]]}')
+            bits.append(f'+ {m(sent[who])} sent to {PEOPLE[other[who]]}' + (" (expected)" if who == "aneeq" and exp_amt >= .5 else ""))
         if sent[other[who]] >= .5:
-            bits.append(f'− {m(sent[other[who]])} from {PEOPLE[other[who]]}')
+            bits.append(f'− {m(sent[other[who]])} from {PEOPLE[other[who]]}' + (" (expected)" if other[who] == "aneeq" and exp_amt >= .5 else ""))
         if who == "zuha" and income >= .5:
             bits.append(f'(plus {m(income)} of her income passed on by Aneeq, not counted here)')
-        return (f'<div><span class="lg-eyebrow"><span class="dot d-{who}"></span>{name} carried</span>'
+        return (f'<div><span class="lg-eyebrow" title="What {name} paid, after money sent between you"><span class="dot d-{who}"></span>{name} carried, after transfers</span>'
                 f'<span class="big num">{m(carried[who])}</span><span class="lg-muted num" style="font-size:13px">{" ".join(bits)}</span></div>')
     hh = sum(res["paid"].values())
     tot = max(carried["zuha"], 0) + max(carried["aneeq"], 0)
@@ -769,6 +772,14 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
         btz_txt, btz_sub = e(month_label(btz)), f'at about {m(pm)}/month, before any Regulars leftover'
     else:
         btz_txt, btz_sub = "Not at this pace", "everyday Extras spending uses up the monthly amount"
+    if bal >= 0:
+        badge = ('<div class="lg-card" style="margin:0 0 12px;border-left:4px solid var(--good)"><b style="color:var(--good)">🟢 OK to plan the next big expense.</b> '
+                 f'<span class="lg-muted">The fund has {m(bal)} saved up.</span></div>')
+    else:
+        badge = ('<div class="lg-card" style="margin:0 0 12px;border-left:4px solid var(--bad)"><b style="color:var(--bad)">🔴 Hold off on new big expenses'
+                 + (f' until about {e(month_label(btz))}' if btz else "") + '.</b> '
+                 f'<span class="lg-muted">The fund is {m(-bal)} short; it&#39;s back above $0 '
+                 + (f'around {e(month_label(btz))} at the current pace' if btz else "only if everyday Extras spending comes down") + '.</span></div>')
     head = ('<div class="lg-summary">'
             f'<div><span class="lg-eyebrow">Big-ticket fund, end of {e(month_label(cur).split()[0])}</span>'
             f'<span class="big num" style="color:var(--{col})">{m(bal)}</span>'
@@ -796,9 +807,30 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
     return (f'<div class="lg-h2" style="margin-top:4px">Big-ticket fund</div>'
             '<p class="lg-note" style="margin:0 0 10px">Every month the same amount goes in. Actual Extras and big-expense spending comes out. '
             'After a big expense, wait until the fund is back above $0 before the next one.</p>'
-            + head + f'<div style="margin:14px 0 4px">{fund_chart(rows, F["path"], F["affordable"])}</div>'
+            + badge + head + f'<div style="margin:14px 0 4px">{fund_chart(rows, F["path"], F["affordable"])}</div>'
             '<p class="lg-note" style="margin-top:4px">Solid bars: what happened. Faded: the outlook at the current pace. ★ a planned item fits that month.</p>'
             + faster + plans)
+
+
+def review_box(groups: list[dict], needs_person: int, not_on_line: int) -> str:
+    """A short to-do list for the month: lines that look wrong and charges that need a decision."""
+    items = []
+    for g in groups:
+        for ln in g["lines"]:
+            if ln.get("flag") == "negative":
+                items.append(f'<b>{e(ln["cat"])}</b>: spending is {m(ln["spent"])}, so a refund or deposit is bigger than its charges. Check it&#39;s on the right line.')
+            elif ln.get("flag") == "over":
+                items.append(f'<b>{e(ln["cat"])}</b>: {m(ln["spent"] - ln["budget"])} over budget.')
+            elif ln.get("flag") == "nobudget":
+                items.append(f'<b>{e(ln["cat"])}</b>: {m(ln["spent"])} spent with no budget set (set one on Budget lines).')
+    if needs_person:
+        items.append(f'<b>{needs_person} charge{"s" if needs_person != 1 else ""}</b> need a person: see Other charges → Needs a person.')
+    if not_on_line:
+        items.append(f'<b>{not_on_line} charge{"s" if not_on_line != 1 else ""}</b> aren&#39;t on a budget line: see Other charges → Not on a budget line.')
+    if not items:
+        return '<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review</span><span style="color:var(--good)">✓ Nothing to check this month.</span></div>'
+    return (f'<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review · {len(items)}</span>'
+            '<ul class="lg-rules">' + "".join(f"<li>{x}</li>" for x in items) + '</ul></div>')
 
 
 def line_groups(L: Ledger, mo: str) -> list[dict]:
@@ -819,12 +851,18 @@ def line_groups(L: Ledger, mo: str) -> list[dict]:
         grp["spent"] += r["all"]
         grp["budget"] += b
         paid, owner = r["paid"], r["owner"]
-        if x2:
+        flag = None
+        if r["all"] <= -.5:
+            flag, status = ("negative", f":red[⚠ spending is negative]")
+        elif x2:
             status = ""
+            if not r["planned"] and r["all"] >= .5:
+                flag, status = "nobudget", ":orange[⚠ no monthly amount set]"
         elif not b:
-            status = ":red[no budget]" if abs(r["all"]) >= .5 else ""
+            status = ":red[⚠ no budget]" if abs(r["all"]) >= .5 else ""
+            flag = "nobudget" if abs(r["all"]) >= .5 else None
         elif r["all"] > b + .5:
-            status = f":red[{m(r['all'] - b)} over]"
+            flag, status = "over", f":red[⚠ {m(r['all'] - b)} over]"
         elif r["all"] > b * .85:
             status = f":orange[{m(b - r['all'])} left]"
         else:
@@ -853,6 +891,9 @@ def line_groups(L: Ledger, mo: str) -> list[dict]:
             if t.get("catchup_of") and t.get("moved_from") and t["moved_from"] != mo:
                 late[t["moved_from"]] = late.get(t["moved_from"], 0.0) + t["spend"]
         notes += [f'{m(v)} of it paid in {e(month_label(k).split()[0])}' for k, v in sorted(late.items()) if v >= .5]
+        if flag == "negative":
+            notes.append('<b style="color:var(--bad)">⚠ Refunds or deposits here are bigger than the charges.</b> If one isn&#39;t a refund '
+                         'for this line (e.g. a deposit or transfer), open it below and change its Line.')
         whose = ("Shared 50:50" if owner == "shared" else PEOPLE[owner] + "&#39;s line") if owner else "No owner yet"
         detail = (f'<div style="font-size:13px;color:var(--muted);margin:-4px 0 8px">{whose}'
                   + (f' · budget {m(r["planned"])}' if r["planned"] and not x2 else "") + '</div>'
@@ -860,6 +901,7 @@ def line_groups(L: Ledger, mo: str) -> list[dict]:
                      f'<div style="margin:6px 0 2px;font-size:13px">{payers}</div>' if payers else "")
                   + "".join(f'<div style="font-size:13px;color:var(--muted)">{n}</div>' for n in notes))
         label = label.replace("$", "\\$")  # a bare $ would start math in the expander label
-        grp["lines"].append({"cat": r["cat"], "label": label, "detail": detail, "charges": ch})
+        grp["lines"].append({"cat": r["cat"], "label": label, "detail": detail, "charges": ch, "flag": flag,
+                             "spent": r["all"], "budget": b, "planned": r["planned"]})
     return groups
 

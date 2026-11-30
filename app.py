@@ -217,12 +217,17 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     html(f'<div class="lg-month">{ui.e(month_label(m))}</div>')
     html(ui.summary(L, m))
     html(ui.budget_cards(L, m))
+    groups = ui.line_groups(L, m)
+    recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
+    needs = sum(1 for r in recs_all if not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"]) and not r["flags"]["nib"])
+    nib = sum(1 for r in recs_all if r["flags"]["nib"])
+    html(ui.review_box(groups, needs, nib))
     close_month_toggle(L, m, f"close-ov-{m}")
     html(f'<div class="lg-h2">Budget lines</div><p class="lg-note" style="margin:0 0 8px">Open a line to see its charges and fix any on the spot: '
          'change the Line or Who and press Save. 🟣 Zuha&#39;s line, 🔵 Aneeq&#39;s, 🟡 shared.</p>')
     if st.session_state.get("flash"):
         st.success(st.session_state.pop("flash"))
-    for grp in ui.line_groups(L, m):
+    for grp in groups:
         html(f'<div class="lg-group"><b>{ui.e(grp["label"])}</b><span class="lg-muted num">{ui.m(grp["spent"])} spent'
              + (f' of {ui.m(grp["budget"])}' if grp["budget"] else "") + '</span></div>')
         for ln in grp["lines"]:
@@ -245,7 +250,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
                     html('<p class="lg-note" style="margin:4px 0">No charges on this line this month.</p>')
     html('<div class="lg-h2">Other charges</div><p class="lg-note" style="margin:0 0 8px">Charges that aren&#39;t on a budget line, '
          'big expenses, money between you, and what isn&#39;t counted. Fix them here the same way.</p>')
-    recs = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
+    recs = recs_all
     NOT_COUNTED = "Not spending (card payments, transfers, income, 🚫)"
     buckets = [("Not on a budget line", lambda r: r["flags"]["nib"]),
                ("Needs a person", lambda r: not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"]) and not r["flags"]["nib"]),
@@ -300,7 +305,7 @@ def page_budget(L: Ledger, m: str, person: str = "zuha"):
                 + " Section and whose apply to every month. Set an amount to 0 to take a line off this month's budget.")
     df = pd.DataFrame([{
         "Section": SEC_LABEL.get(L.plan["groups"].get(r["cat"]), NOT_ON), "Line": r["cat"],
-        "Whose": WHO_NAME.get(r["owner"], "") if r["owner"] else "", "Budget": r["planned"], "Spent": r["all"],
+        "Whose": WHO_NAME.get(r["owner"], "") if r["owner"] else "", "Budget": r["planned"], "Spent": money(r["all"]),
     } for r in rows], columns=["Section", "Line", "Whose", "Budget", "Spent"])
     if not df.empty:
         edited = exp.data_editor(df, hide_index=True, width="stretch", key=f"bud-{m}",
@@ -308,7 +313,7 @@ def page_budget(L: Ledger, m: str, person: str = "zuha"):
                                                 "Line": st.column_config.TextColumn(disabled=True),
                                                 "Whose": st.column_config.SelectboxColumn(options=WHO_OPTS),
                                                 "Budget": st.column_config.NumberColumn(format="$%.0f", min_value=0),
-                                                "Spent": st.column_config.NumberColumn(format="$%.0f", disabled=True)})
+                                                "Spent": st.column_config.TextColumn(disabled=True)})
         if exp.button("Save budget changes", type="primary", key="bud-save"):
             _, LL = fresh()
             plan, rules = LL.plan, LL.rules
@@ -837,10 +842,11 @@ def run_sync(person: str) -> tuple[str, list[str]]:
     d, LL = fresh()
     sync = d["config"].get("sync") or {}
     start, end = bankfeed.window(sync.get("last"), time.time())
-    rows, errs = [], []
+    rows, errs, reached = [], [], 0
     for u in feed_urls():
         try:
             data = bankfeed.fetch(u, start, end)
+            reached += 1
         except bankfeed.FeedError as e:
             errs.append(str(e))
             continue
@@ -849,6 +855,11 @@ def run_sync(person: str) -> tuple[str, list[str]]:
             continue
         errs += bankfeed.messages(data)
         rows += bankfeed.to_rows(data, LL.accounts())
+    if feed_urls() and not reached:
+        # Nothing came back: keep the last good sync time, so the next try covers the same days and none are missed.
+        store.save_config("sync", {**sync, "failed_at": now_iso(), "failed_by": person, "errors": errs[:10]})
+        bump()
+        return "Bank sync didn't finish: " + (errs[0] if errs else "no response.") + " Nothing was missed; it will try again.", errs
     new, dup = LL.add_parsed(rows, "bank-sync", person)
     # Charges you categorized by hand before (one at a time) keep that line when they come in from the bank.
     prior: dict[str, str] = {}
@@ -883,10 +894,46 @@ def run_sync(person: str) -> tuple[str, list[str]]:
         store.save_txns(d["txns"] + new)
     if changed:
         store.save_config("rules", rules)
-    store.save_config("sync", {"last": end, "at": now_iso(), "by": person, "added": len(new), "skipped": dup, "errors": errs[:10]})
+    store.save_config("sync", {"last": end, "at": now_iso(), "by": person, "added": len(new), "skipped": dup, "errors": errs[:10], "failed_at": None})
     bump()
     msg = f"Bank sync added {len(new)} new transaction{'s' if len(new) != 1 else ''}" + (f" ({dup} already in the ledger)" if dup else "") + "."
     return msg, errs
+
+
+def ago(ts: float | None) -> str:
+    if not ts:
+        return "never"
+    sec = max(0, time.time() - float(ts))
+    if sec < 90:
+        return "just now"
+    if sec < 3600:
+        return f"{int(sec // 60)} min ago"
+    if sec < 48 * 3600:
+        h = int(sec // 3600)
+        return f"{h} hr ago"
+    return f"{int(sec // 86400)} days ago"
+
+
+def iso_ts(x) -> float | None:
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp() if x else None
+    except ValueError:
+        return None
+
+
+def sync_status(d: dict) -> tuple[str, bool] | None:
+    """One line on how fresh the bank data is, and whether the last try failed. None when no bank is connected."""
+    if not feed_urls():
+        return None
+    sync = d["config"].get("sync") or {}
+    good = float(sync["last"]) if sync.get("last") else None
+    failed = iso_ts(sync.get("failed_at"))
+    if failed and (not good or failed > good):
+        return f"Bank sync didn't finish {ago(failed)} · last good sync {ago(good)}", False
+    if good and time.time() - good > 3 * 86400:
+        return f"Banks last synced {ago(good)}", False
+    return (f"Banks synced {ago(good)}", True) if good else ("Banks not synced yet", False)
 
 
 def bank_sync_panel(d: dict, person: str):
@@ -895,8 +942,12 @@ def bank_sync_panel(d: dict, person: str):
     html('<div class="lg-h2" style="margin-top:4px">Bank sync</div>')
     if urls:
         last = sync.get("at")
-        info = (f"Last synced {str(last)[:16].replace('T', ' ')} by {PEOPLE.get(sync.get('by'), sync.get('by', ''))}: "
+        info = (f"Last good sync {ago(sync.get('last'))} by {PEOPLE.get(sync.get('by'), sync.get('by', ''))}: "
                 f"{sync.get('added', 0)} new, {sync.get('skipped', 0)} already here." if last else "Not synced yet.")
+        failed = iso_ts(sync.get("failed_at"))
+        if failed and failed > float(sync.get("last") or 0):
+            info += (f" The last try, {ago(failed)}, didn't finish, so the next sync picks up from the last good one: "
+                     "nothing is missed.")
         html(f'<p class="lg-note" style="margin:0 0 8px">{ui.e(info)} The app also syncs by itself when someone opens it '
              'and the last sync is more than 20 hours old. Banks update once a day.</p>')
         for e_ in sync.get("errors") or []:
@@ -1336,7 +1387,7 @@ def main():
     months = L.months()
 
     top_l, top_m, top_r = st.columns([5, 2, 2], vertical_alignment="center")
-    top_l.markdown(ui.header(person, APP_TITLE), unsafe_allow_html=True)
+    top_l.markdown(ui.header(person, APP_TITLE, sync_status(d)), unsafe_allow_html=True)
     m = top_m.selectbox("Month", list(reversed(months)), format_func=month_label, key="month", label_visibility="collapsed") if months else None
     top_r.button("＋ Upload statement", type="primary", width="stretch", key="go-upload", on_click=go, args=("Manage", "Bank sync"))
     if st.session_state.get("page") not in PAGES:
