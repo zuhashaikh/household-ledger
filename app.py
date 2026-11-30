@@ -37,6 +37,9 @@ WHO_OPTS = [""] + list(WHO_NAME.values())
 WHO_KEY = {"": None, "Zuha": "zuha", "Aneeq": "aneeq", "Shared": "shared", **{v: k for k, v in WHO_NAME.items()}}
 PAID_NAME = {"zuha": "🟣 Zuha", "aneeq": "🔵 Aneeq", "shared": "🟡 Joint"}
 UNSET, NO_ITEM, NO_LINE = "⚪ Not set", "—", "—"
+# "Apply to" choices for an edit, and "What is this money?" choices for transfers.
+APPLY_ALL, APPLY_ONE = "Every charge from this merchant", "Just this charge"
+MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT = "Money between you", "Zuha's income", "Not between us"
 PAYER_OPTS = {"": None, "Zuha (Chase)": "zuha", "Aneeq (Wells Fargo)": "aneeq", "Joint": "shared"}
 
 
@@ -247,7 +250,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     buckets = [("Not on a budget line", lambda r: r["flags"]["nib"]),
                ("Needs a person", lambda r: not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"]) and not r["flags"]["nib"]),
                ("Big expenses", lambda r: r["flags"]["pj"] and not r["flags"]["cb"]),
-               ("Money between you", lambda r: r["flags"]["cb"]),  # rows ticked "Not between us" drop out (they land under Not spending or their line)
+               ("Money between you", lambda r: r["flags"]["cb"]),  # rows marked Not between us / Zuha's income drop out (they land under Not spending or their line)
                (NOT_COUNTED, lambda r: r["flags"]["ex"])]
     for name, test in buckets:
         rows = [r for r in recs if test(r)]
@@ -463,9 +466,9 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
             x = L.not_settle_rule(t)
             status = f"Not counted in Settle up: {ui.m(x['amount'])} from Aneeq" + (f" for {x['label']}" if x.get("label") else "")
         elif ex and t.get("income"):
-            status = "Not spending: Zuha's income · doesn't pay down what Aneeq owes"
+            status = "Not spending: marked Zuha's income · doesn't pay down what Aneeq owes"
         elif ex and t.get("not_between"):
-            status = "Not spending: you ticked Not between us" + (f" ({c})" if c else "") + " · untick it to count it in Settle up again"
+            status = "Not spending: marked Not between us" + (f" ({c})" if c else "") + " · set What is this money? to Money between you to count it in Settle up"
         elif ex and L.never_spending(t) and not t.get("cat_override"):
             d = t.get("desc") or ""
             status = ("Not spending: money between you, already counted from Zuha's side" if L.payer_of(t) == "aneeq" and L.never_spending(t) == "Transfer" and ("zuha" in d.lower() or "shaikh" in d.lower())
@@ -507,8 +510,10 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
                     "rec": {"Date": t["date"], "Merchant": t["desc"], "Paid from": PAID_NAME.get(L.payer_of(t) or "", "⚪ not set"),
                             "Amount": t["spend"], "Line": line_val,
                             "Who": (WHO_NAME.get(who, UNSET) if who else UNSET) if not (pj or cb or ex) else NO_ITEM,
-                            "Item": t.get("proj_item") or NO_ITEM, "Only this charge": False,
-                            "Not between us": bool(t.get("not_between")), "Zuha's income": bool(t.get("income")), "Why": status, "Note": "; ".join(note)}})
+                            "Item": t.get("proj_item") or NO_ITEM, "Apply to": APPLY_ALL,
+                            "What is this money?": (MONEY_INCOME if t.get("income") else MONEY_NOT if t.get("not_between")
+                                                    else MONEY_BETWEEN if cb else NO_ITEM),
+                            "Why": status, "Note": "; ".join(note)}})
     return out
 
 
@@ -536,7 +541,7 @@ def page_transactions(L: Ledger, m: str, person: str):
     tx_editor(L, m, rows, key=f"tx-{m}-{show}-{q}", save_key="save-tx")
     html('<p class="lg-note" style="margin:6px 0">Changes are remembered for the merchant: this month, later months and future statements. '
          'Earlier months keep what they had. To forget a remembered choice, set Line to — or Who to ⚪ Not set. '
-         'Tick <b>Only this charge</b> for a one-off exception.</p>')
+         'Set <b>Apply to</b> to Just this charge for a one-off exception.</p>')
     if st.session_state.get("flash"):
         st.success(st.session_state.pop("flash"))
 
@@ -557,14 +562,18 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
         "Line": st.column_config.SelectboxColumn(options=line_opts, help="Budget line, ★ a big expense, or 🚫 Don't count"),
         "Who": st.column_config.SelectboxColumn(options=[UNSET] + WHO_OPTS[1:] + [NO_ITEM], help="Whose budget this counts toward"),
         "Item": st.column_config.SelectboxColumn(options=[NO_ITEM] + items, help="Big-expense item"),
-        "Only this charge": st.column_config.CheckboxColumn(help="Tick to change just this charge. Otherwise the choice is remembered for the merchant from now on."),
-        "Zuha's income": st.column_config.CheckboxColumn(help="Tick for money from Aneeq that is really Zuha's income, like a tax refund he passed on. It doesn't count in Settle up, so it doesn't pay down what he owes."),
-        "Not between us": st.column_config.CheckboxColumn(help="Tick if this was matched as money between you but isn't (e.g. a payment that just mentions Wells Fargo)."),
+        "Apply to": st.column_config.SelectboxColumn(options=[APPLY_ALL, APPLY_ONE], width="medium", required=True,
+                                                     help="Every charge from this merchant: your change is remembered and applies to its other charges "
+                                                          "too, from this month on. Just this charge: only this row changes."),
+        "What is this money?": st.column_config.SelectboxColumn(
+            options=[NO_ITEM, MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT], width="medium",
+            help="Money between you counts in Settle up. Zuha's income (e.g. a tax refund Aneeq passed on) and Not between us "
+                 "(e.g. a payment that just mentions Wells Fargo) never count in Settle up."),
         "Why": st.column_config.TextColumn(disabled=True, width="large", help="Why this charge is here and who it counts toward"),
         "Note": st.column_config.TextColumn(disabled=True, width="large", help="Anything unusual about this charge")}
     order = list(df.columns)
     if compact:
-        order = ["Date", "Merchant", "Amount", "Paid from", "Line", "Who", "Only this charge", "Note" if in_line else "Why"]
+        order = ["Date", "Merchant", "Amount", "Paid from", "Line", "Who", "Apply to", "Why"] + (["Note"] if in_line else [])
     else:
         order = [c for c in order if c != "Note"]
     edited = st.data_editor(df, hide_index=True, width="stretch", key=key, column_config=cols, column_order=order)
@@ -577,7 +586,7 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
             ch = {}
             cb = L.contrib_of(t)
             key = learn_key(t["desc"])
-            once = bool(new.get("Only this charge"))
+            once = new.get("Apply to") == APPLY_ONE
             if new["Line"] != old["Line"] and new["Line"] == "🚫 " + DONT_COUNT:
                 ch["cat_override"] = DONT_COUNT   # always just this charge
                 ch["project"] = "none" if L.proj_of({**t, "project": None}) else None
@@ -619,10 +628,10 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
                 else:
                     learn.setdefault(key, {})["who"] = who if who else DROP
                     ch["person"] = None
-            if bool(new.get("Zuha's income")) != bool(old.get("Zuha's income")):
-                ch["income"] = "1" if new.get("Zuha's income") else None
-            if bool(new.get("Not between us")) != bool(old.get("Not between us")):
-                ch["not_between"] = "1" if new.get("Not between us") else None
+            kind_new, kind_old = new.get("What is this money?") or NO_ITEM, old.get("What is this money?") or NO_ITEM
+            if kind_new != kind_old:
+                ch["income"] = "1" if kind_new == MONEY_INCOME else None
+                ch["not_between"] = "1" if kind_new == MONEY_NOT else None
             if (new["Item"] or NO_ITEM) != (old["Item"] or NO_ITEM):
                 ch["proj_item"] = None if new["Item"] in (None, "", NO_ITEM) else new["Item"]
             if ch:
@@ -677,7 +686,7 @@ def page_unbudgeted(L: Ledger, m: str | None):
     KEEP = "— keep as is —"
     df = pd.DataFrame([{"Date": t["date"], "Merchant": t["desc"], "Amount": t["spend"],
                         "Paid from": PAID_NAME.get(L.payer_of(t) or "", UNSET), "Account": t.get("account", ""),
-                        "Category now": c, "Assign to": KEEP, "Only this charge": False} for t, c in rows])
+                        "Category now": c, "Assign to": KEEP, "Apply to": APPLY_ALL} for t, c in rows])
     ids = [t["id"] for t, _ in rows]
     ed = st.data_editor(df, hide_index=True, width="stretch", key=f"nib-{scope}-{m}",
                         column_config={"Date": st.column_config.TextColumn(disabled=True, width="small"),
@@ -687,9 +696,10 @@ def page_unbudgeted(L: Ledger, m: str | None):
                                        "Account": st.column_config.TextColumn(disabled=True),
                                        "Category now": st.column_config.TextColumn(disabled=True),
                                        "Assign to": st.column_config.SelectboxColumn(options=[KEEP] + budget_lines, help="A line from your budget sheet"),
-                                       "Only this charge": st.column_config.CheckboxColumn(help="Tick for a one-off. Otherwise it's remembered for the merchant.")})
+                                       "Apply to": st.column_config.SelectboxColumn(options=[APPLY_ALL, APPLY_ONE], required=True, width="medium",
+                                                                                    help="Every charge from this merchant is remembered from this month on; Just this charge is a one-off.")})
     html('<p class="lg-note" style="margin:6px 0">Assignments are remembered for the merchant from this month on and for future statements; '
-         'earlier months keep what they had. Tick <b>Only this charge</b> for a one-off.</p>')
+         'earlier months keep what they had. Set <b>Apply to</b> to Just this charge for a one-off.</p>')
     if st.button("Save assignments", type="primary", key="nib-save"):
         byid = {t["id"]: t for t in L.txns}
         learn, changes = {}, {}
@@ -697,7 +707,7 @@ def page_unbudgeted(L: Ledger, m: str | None):
             if r["Assign to"] in (None, "", KEEP):
                 continue
             t = byid[ids[i]]
-            if bool(r.get("Only this charge")):
+            if r.get("Apply to") == APPLY_ONE:
                 changes[t["id"]] = {"cat_override": r["Assign to"]}
             else:
                 learn.setdefault(learn_key(t["desc"]), {}).update(line=r["Assign to"], project=DROP)

@@ -505,7 +505,7 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
     tx_html = (f'<div class="lg-eyebrow" style="margin:14px 0 6px">Money counted between you in {e(month_label(r["month"]))}</div>'
                f'<div class="lg-scroll"><table class="lg-table"><tbody>{tx_rows}</tbody></table></div>'
                '<p class="lg-note">If something here isn&#39;t really money between you, open it on This month under Other charges → Money between you '
-               'and tick <b>Not between us</b>.</p>') if tx_rows else ""
+               'and set <b>What is this money?</b> to Zuha&#39;s income or Not between us.</p>') if tx_rows else ""
     return (f'<div class="lg-h2">Where Aneeq&#39;s money went, {e(month_label(r["month"]))}</div>'
             f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays the rows below in order, top to bottom. '
             f'Only what&#39;s left after the last row is credit for next month.{ab}</p>'
@@ -546,7 +546,7 @@ def person_budget(L: Ledger, mo: str, who: str) -> str:
     if who == "aneeq" and pb["paid_by_them"] < .5:
         note = ('<p class="lg-note" style="color:var(--warn)">Aneeq&#39;s accounts aren&#39;t in the ledger yet, so this only shows what was '
                 'paid from Zuha&#39;s accounts on his lines. It fills in once his Wells Fargo is synced or uploaded.</p>')
-    note += ('<p class="lg-note">Regulars only. Extras is a shared fund: see the big-ticket fund on the Overview and Big expenses tabs.</p>')
+    note += ('<p class="lg-note">Regulars only. Extras are paid from the shared big-ticket fund: see the Big-ticket fund tab.</p>')
     if pb["unassigned"] >= 1:
         note += (f'<p class="lg-note">{m(pb["unassigned"])} of spending this month has no person yet and isn&#39;t counted for anyone. '
                  'Assign it on This month under Other charges.</p>')
@@ -571,7 +571,7 @@ def fund_panel(L: Ledger, mo: str | None = None, compact: bool = False, table_on
         outlook = (f'<span class="big num" style="color:var(--good)">{m(F["low"])}</span><span class="lg-muted" style="font-size:13px">'
                    'after planned big expenses</span>')
     head = ('<div class="lg-summary">'
-            f'<div><span class="lg-eyebrow">big-ticket fund, end of {e(month_label(cur["month"]).split()[0])}</span>'
+            f'<div><span class="lg-eyebrow">Big-ticket fund, end of {e(month_label(cur["month"]).split()[0])}</span>'
             f'<span class="big num" style="color:var(--{col})">{m(bal)}</span><span class="lg-muted" style="font-size:13px">'
             f'{"saved up" if bal >= 0 else "spent ahead of future months"}</span></div>'
             f'<div><span class="lg-eyebrow">{e(month_label(cur["month"]).split()[0])}: in / out</span>'
@@ -704,7 +704,7 @@ def budget_cards(L: Ledger, mo: str) -> str:
                f'<div class="rowline"><span>Available</span><span>{avail_txt}</span></div>'
                + (f'<div class="rowline"><span>Everyday Extras lines</span><span><b class="num">{m(everyday)}</b></span></div>' if abs(everyday) >= .5 else "")
                + big_lines
-               + (f'<div class="rowline"><span>big-ticket fund after {e(month_label(mo).split()[0])}</span><span><b class="num" style="color:var(--{"good" if end >= 0 else "bad"})">{m(end)}</b></span></div>' if end is not None else "")
+               + (f'<div class="rowline"><span>Big-ticket fund after {e(month_label(mo).split()[0])}</span><span><b class="num" style="color:var(--{"good" if end >= 0 else "bad"})">{m(end)}</b></span></div>' if end is not None else "")
                + '</div>')
     net = (reg_left if not closed else 0.0) + (x2_avail_now - x2_spent_now)
     overall = (f'<div class="lg-card" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
