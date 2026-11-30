@@ -425,7 +425,7 @@ def settle(L: Ledger, mo: str | None = None) -> str:
             share_note.append(f'less {m(r["absorbed"])} he paid for Zuha')
         extra = r.get("x2_extra", 0) + r.get("x2_to_deficit", 0)
         sent_note = (f'<span class="why"><span class="pill exp">expected</span> {m(exp)} not in the bank feed yet</span>' if exp >= .5 else "") + \
-                    (f'<span class="why">{m(extra)} of it paid more than his half of Extras</span>' if extra >= .5 else "")
+                    (f'<span class="why">{m(extra)} went to more than his half of Extras</span>' if extra >= .5 else "")
         simple.append(f'<tr><td><b>{e(month_label(r["month"]))}</b></td><td class="r num">{bal(r["start"])}</td>'
                       f'<td class="r num">{m(r["due"])}' + (f'<span class="why">{e(", ".join(share_note))}</span>' if share_note else "") + '</td>'
                       f'<td class="r num">{m(r["he_sent"]) if r["he_sent"] >= .5 else "–"}{sent_note}</td>'
@@ -860,7 +860,7 @@ def line_groups(L: Ledger, mo: str) -> list[dict]:
                 flag, status = "nobudget", ":orange[⚠ no monthly amount set]"
         elif not b:
             status = ":red[⚠ no budget]" if abs(r["all"]) >= .5 else ""
-            flag = "nobudget" if abs(r["all"]) >= .5 else None
+            flag = "nobudget" if abs(r["all"]) >= .5 and g == "Home Budget" else None   # "Not in the budget" lines are counted separately
         elif r["all"] > b + .5:
             flag, status = "over", f":red[⚠ {m(r['all'] - b)} over]"
         elif r["all"] > b * .85:
