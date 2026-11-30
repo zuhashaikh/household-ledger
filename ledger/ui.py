@@ -62,7 +62,7 @@ details.how p{margin:6px 0 0}
 .s-zuha{background:var(--zuha)}.s-aneeq{background:var(--aneeq)}.s-shared{background:var(--shared)}.s-none{background:var(--none)}
 .bar.over{outline:1.5px solid var(--bad);outline-offset:1px}
 .pill{font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;white-space:nowrap;border:1px solid currentColor;display:inline-block}
-.pill.ok{color:var(--good)}.pill.near{color:var(--warn)}.pill.over{color:var(--bad)}.pill.nobud{color:var(--muted)}
+.pill.exp{color:var(--accent);border-style:dashed}.pill.ok{color:var(--good)}.pill.near{color:var(--warn)}.pill.over{color:var(--bad)}.pill.nobud{color:var(--muted)}
 
 .lg-card{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:18px;margin:0 0 6px}
 .lg-card h3{font-size:21px;margin:0 0 12px;padding:0!important}
@@ -409,18 +409,45 @@ def settle(L: Ledger, mo: str | None = None) -> str:
                          f'<td class="r num">{m(r["gross"])}</td><td class="r num">{you}</td><td class="r num">{absorbed}</td>'
                          f'<td class="r num"><b>{m(r["due"])}</b></td><td class="r num">{he}</td><td class="r num">{pct}</td><td class="r num">{bal(r["running"])}</td></tr>')
     body = "".join(body_rows)
+
+    # One plain line per month: what he owed, what he sent, where it ended.
+    simple = []
+    for r in reversed(rows):
+        tx = L.transfers(r["month"])
+        exp = sum(abs(t["spend"]) for t in tx if t.get("expected") and t["dir"] == "aneeq")
+        share_note = []
+        if r["you_sent"] >= .5:
+            share_note.append(f'incl. {m(r["you_sent"])} Zuha sent him')
+        if r["absorbed"] >= 1:
+            share_note.append(f'less {m(r["absorbed"])} he paid for Zuha')
+        extra = r.get("x2_extra", 0) + r.get("x2_to_deficit", 0)
+        sent_note = (f'<span class="why"><span class="pill exp">expected</span> {m(exp)} not in the bank feed yet</span>' if exp >= .5 else "") + \
+                    (f'<span class="why">{m(extra)} of it paid more than his half of Extras</span>' if extra >= .5 else "")
+        simple.append(f'<tr><td><b>{e(month_label(r["month"]))}</b></td><td class="r num">{bal(r["start"])}</td>'
+                      f'<td class="r num">{m(r["due"])}' + (f'<span class="why">{e(", ".join(share_note))}</span>' if share_note else "") + '</td>'
+                      f'<td class="r num">{m(r["he_sent"]) if r["he_sent"] >= .5 else "–"}{sent_note}</td>'
+                      f'<td class="r num">{bal(r["running"])}</td></tr>')
+    simple_html = ('<div class="lg-scroll" style="margin-top:12px"><table class="lg-table"><thead><tr><th>Month</th>'
+                   '<th class="r">From last month</th><th class="r">His share this month</th><th class="r">He sent</th>'
+                   f'<th class="r">End of month</th></tr></thead><tbody>{"".join(simple)}</tbody></table></div>'
+                   '<p class="lg-note">His share = his lines, his half of Extras and big expenses that Zuha paid, and money Zuha sent him. '
+                   'End of month = from last month + his share − what he sent (leaving out any part that paid more than his half of Extras).</p>')
+    how = ('<details class="how"><summary>How this is worked out</summary><ol class="lg-rules" style="margin-top:6px">'
+           '<li><b>His share each month</b>: Aneeq&#39;s lines, his half of Extras and big expenses that Zuha paid, plus money Zuha sent him.</li>'
+           '<li>If he paid for more of Zuha&#39;s share than she paid of his, that extra comes off his Regulars that month (Zuha never owes him).</li>'
+           '<li><b>Money he sends</b> pays, in order: anything owed from earlier months → Regulars → his half of Extras and big expenses → '
+           'other charges → money Zuha sent him.</li>'
+           '<li>Anything beyond that pays more of that month&#39;s Extras, then Extras Zuha paid in earlier months while the big-ticket fund is short.</li>'
+           '<li>Whatever is left is credit toward next month.</li>'
+           '<li>Money marked Zuha&#39;s income or Not between us, and the amounts listed on the Rules tab, never count here.</li></ol></details>')
+    detail = ('<details class="how" style="max-width:none"><summary>Show the full math for every month</summary>'
+              '<div class="lg-scroll" style="margin-top:8px"><table class="lg-table"><thead><tr><th>Month</th><th class="r">Start of month</th>'
+              '<th class="r">His share Zuha paid</th><th class="r">Zuha sent him</th><th class="r">His extra, absorbed</th><th class="r">Due this month</th>'
+              '<th class="r">He sent</th><th class="r">Extras he covered</th><th class="r">End of month</th></tr></thead>'
+              f'<tbody>{body}</tbody></table></div></details>')
     return ('<div class="lg-summary" style="grid-template-columns:1fr"><div><span class="lg-eyebrow">Settle-up</span>'
             f'<span class="big num" style="color:var(--{col})">{verdict}</span>{ahead_html}</div></div>'
-            '<details class="how"><summary>How this is worked out</summary><p class="lg-note"><b>Due each month</b>: Aneeq&#39;s lines, his half of shared lines and his share of big expenses that Zuha paid, '
-            'plus money Zuha sent him. If he paid for more of Zuha&#39;s share than she did of his, that extra is absorbed against Regulars '
-            'that month (Zuha never owes him). <b>Money he sends</b> pays, in order: anything owed from earlier months, Regulars, '
-            'his share of Extras and big expenses, then money Zuha sent him. Anything beyond that goes to more of that month&#39;s Extras '
-            'and big expenses (he paid more than half of them, noted as a percentage), then, while the big-ticket fund is in deficit, toward '
-            'Extras Zuha paid in earlier months. Only what&#39;s left after that is credit toward his next month&#39;s dues.</p></details>'
-            '<div class="lg-scroll" style="margin-top:12px"><table class="lg-table"><thead><tr><th>Month</th><th class="r">Start of month</th>'
-            '<th class="r">His share Zuha paid</th><th class="r">Zuha sent him</th><th class="r">His extra, absorbed</th><th class="r">Due this month</th>'
-            '<th class="r">He sent</th><th class="r">Extras he covered</th><th class="r">End of month</th></tr></thead>'
-            f'<tbody>{body}</tbody></table></div>' + settle_breakdown(L, rows, mo))
+            + how + simple_html + detail + settle_breakdown(L, rows, mo))
 
 
 def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
@@ -428,11 +455,13 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
     if not r:
         return ""
     trs = []
+    step = 0
     for a in r["alloc"]:
         if a["due"] < .005:
             continue
+        step += 1
         unpaid = (f'<b style="color:var(--zuha)">{m(a["unpaid"], True)}</b>' if a["unpaid"] >= .005 else '<span class="good-t">paid</span>')
-        trs.append(f'<tr><td><b>{e(a["label"])}</b></td><td class="r num">{m(a["due"], True)}</td>'
+        trs.append(f'<tr><td><b>{step}. {e(a["label"])}</b></td><td class="r num">{m(a["due"], True)}</td>'
                    f'<td class="r num">{m(a["covered_by_spending"], True) if a["covered_by_spending"] >= .005 else "–"}</td>'
                    f'<td class="r num">{m(a["paid"], True) if a["paid"] >= .005 else "–"}</td><td class="r num">{unpaid}</td></tr>')
     if r["running"] <= -1:
@@ -442,10 +471,12 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
     else:
         end = '<b class="good-t">All paid</b>'
     if r["x2_extra"] >= .005:
-        trs.append(f'<tr><td><b>More of Extras and big expenses</b><span class="why">beyond his half</span></td><td class="r num">–</td><td class="r num">–</td>'
+        step += 1
+        trs.append(f'<tr><td><b>{step}. More of Extras and big expenses</b><span class="why">beyond his half</span></td><td class="r num">–</td><td class="r num">–</td>'
                    f'<td class="r num">{m(r["x2_extra"], True)}</td><td class="r num"><span class="good-t">paid</span></td></tr>')
     if r["x2_to_deficit"] >= .005:
-        trs.append(f'<tr><td><b>Extras overspending from earlier months</b><span class="why">fund was {m(r["x2_deficit"])} in deficit</span></td>'
+        step += 1
+        trs.append(f'<tr><td><b>{step}. Extras overspending from earlier months</b><span class="why">fund was {m(r["x2_deficit"])} in deficit</span></td>'
                    f'<td class="r num">–</td><td class="r num">–</td><td class="r num">{m(r["x2_to_deficit"], True)}</td><td class="r num"><span class="good-t">paid</span></td></tr>')
     if r["x2_pct"] is not None and r["x2_total"] >= 1:
         half = r["x2_total"] / 2
@@ -469,16 +500,15 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
     tx = L.transfers(r["month"])
     DIR_LABEL = {"aneeq": '<span class="dot d-aneeq"></span>Aneeq to Zuha', "zuha": '<span class="dot d-zuha"></span>Zuha to Aneeq'}
     tx_rows = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(t["date"])}</td><td><b>{e(t["desc"])}</b><span class="why">{e(t.get("account", ""))}</span></td>'
-                      f'<td>{DIR_LABEL[t["dir"]]}{" · Zuha&#39;s income" if t.get("income") else ""}</td>'
+                      f'<td>{DIR_LABEL[t["dir"]]}{" · Zuha&#39;s income" if t.get("income") else ""}{" <span class=\'pill exp\'>expected</span>" if t.get("expected") else ""}</td>'
                       f'<td class="r num">{m(abs(t["spend"]), True)}</td></tr>' for t in sorted(tx, key=lambda t: t["date"]))
     tx_html = (f'<div class="lg-eyebrow" style="margin:14px 0 6px">Money counted between you in {e(month_label(r["month"]))}</div>'
                f'<div class="lg-scroll"><table class="lg-table"><tbody>{tx_rows}</tbody></table></div>'
                '<p class="lg-note">If something here isn&#39;t really money between you, open it on This month under Other charges → Money between you '
                'and tick <b>Not between us</b>.</p>') if tx_rows else ""
     return (f'<div class="lg-h2">Where Aneeq&#39;s money went, {e(month_label(r["month"]))}</div>'
-            f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays, in order: anything owed from earlier months, Regulars, '
-            f'his share of Extras and big expenses, other, money Zuha sent him, then more of Extras and big expenses, '
-            f'then, if the big-ticket fund is in deficit, Extras you paid in earlier months. Only what&#39;s left after that is credit for next month.{ab}</p>'
+            f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays the rows below in order, top to bottom. '
+            f'Only what&#39;s left after the last row is credit for next month.{ab}</p>'
             '<div class="lg-scroll"><table class="lg-table"><thead><tr><th>In order</th><th class="r">He owed</th>'
             '<th class="r">Covered by his own spending</th><th class="r">Paid from money he sent</th><th class="r">Still owed</th></tr></thead>'
             f'<tbody>{"".join(trs) or "<tr><td colspan=5 class=lg-muted>Nothing owed this month.</td></tr>"}'
