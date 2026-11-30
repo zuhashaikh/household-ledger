@@ -13,7 +13,9 @@ from dataclasses import dataclass, field
 
 PEOPLE = {"zuha": "Zuha", "aneeq": "Aneeq", "shared": "Shared"}
 PAYER_LABEL = {"zuha": "Zuha (Chase + pay)", "aneeq": "Aneeq (Wells Fargo)", "shared": "Joint", "unset": "Payer not set"}
-SECTIONS = [("Home Budget", "Core budget"), ("Extras I", "Extras I"), ("Extras II (Split 50:50)", "Extras II")]
+# Two sections: Regulars (what used to be Core + Extras I) and Extras (shared 50:50, paid from the big-ticket fund).
+# Lines still saved as "Extras I" are read as Regulars.
+SECTIONS = [("Home Budget", "Regulars"), ("Extras II (Split 50:50)", "Extras")]
 DEFAULT_SECTION = "Extras II (Split 50:50)"
 # Paying off a card: the card's own charges are already counted, so the payment (on the checking side) and the
 # payment received (on the card side) are never spending.
@@ -111,6 +113,12 @@ class Ledger:
         self.plan.setdefault("budgets", {})
         self.plan.setdefault("byMonth", {})
         self.plan.setdefault("groups", {})
+        for k, v in list(self.plan["groups"].items()):
+            if v == "Extras I":
+                self.plan["groups"][k] = "Home Budget"
+        for p in self.projects or []:
+            if p.get("section") == "Extras I":
+                p["section"] = "Home Budget"
 
     # ---------- lookups ----------
     def shift_rules(self) -> list[dict]:
@@ -773,8 +781,8 @@ class Ledger:
         return {"rows": rows, "budget": budget, "spent": spent, "left": budget - spent,
                 "unassigned": res["tot"]["none"], "paid_by_them": res["paid"].get(who, 0.0)}
 
-    SETTLE_ORDER = [("carried", "Owed from earlier months"), ("Home Budget", "Core budget"), ("Extras I", "Extras I"),
-                    (DEFAULT_SECTION, "Extras II and big expenses"), ("other", "Other (not on a budget line)"),
+    SETTLE_ORDER = [("carried", "Owed from earlier months"), ("Home Budget", "Regulars"),
+                    (DEFAULT_SECTION, "Extras and big expenses"), ("other", "Other (not on a budget line)"),
                     ("sent", "Money Zuha sent him")]
 
     def settle_rows(self) -> list[dict]:

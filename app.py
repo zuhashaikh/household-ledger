@@ -190,11 +190,11 @@ def close_month_toggle(L: Ledger, m: str, key: str):
     import datetime as _dt
     past = m < _dt.date.today().strftime("%Y-%m")
     closed = L.is_closed(m)
-    label = (f"Count {month_label(m)}'s Core and Extras I leftover toward the big-ticket fund"
+    label = (f"Count {month_label(m)}'s Regulars leftover toward the big-ticket fund"
              + (" (on automatically now that the month is over; untick if statements are still missing)" if past else " now (it's added automatically once the month is over)"))
     miss = L.missing_statements(m) if past and m not in (L.fund_settings().get("open") or []) else []
     if miss and not closed:
-        label = (f"Count {month_label(m)}'s Core and Extras I leftover toward the big-ticket fund "
+        label = (f"Count {month_label(m)}'s Regulars leftover toward the big-ticket fund "
                  f"(waiting: nothing from {' or '.join(PEOPLE[w] + chr(39) + 's accounts' for w in miss)} this month yet)")
     val = st.checkbox(label, value=closed, key=key)
     if val != closed:
@@ -210,7 +210,7 @@ def close_month_toggle(L: Ledger, m: str, key: str):
 
 
 def page_month(L: Ledger, m: str, person: str = "zuha"):
-    """This month: totals, Regulars and Extras II at a glance, then every budget line with its charges."""
+    """This month: totals, Regulars and Extras at a glance, then every budget line with its charges."""
     html(f'<div class="lg-month">{ui.e(month_label(m))}</div>')
     html(ui.summary(L, m))
     html(ui.budget_cards(L, m))
@@ -380,7 +380,7 @@ def page_budget(L: Ledger, m: str, person: str = "zuha"):
             c3, c4, c5 = st.columns(3)
             sec = c3.selectbox("Section", [l for _, l in SECTIONS], index=0)
             whose = c4.selectbox("Whose", ["🟡 Shared (50:50)", "🟣 Zuha", "🔵 Aneeq"], index=0,
-                                 help="Extras II lines are shared; Core and Extras I lines usually belong to one of you")
+                                 help="Extras lines are shared; Regulars lines usually belong to one of you")
             when = c5.selectbox("Applies", [f"From {month_label(m)} on", f"Only {month_label(m)}"])
             ok = st.form_submit_button("Add line", type="primary")
         if ok:
@@ -728,7 +728,7 @@ def page_fund(L: Ledger, m: str | None = None):
         fs = L.fund_settings()
         c0, c1, c2 = st.columns(3)
         monthly = c0.number_input("Goes in every month", value=float(fs["monthly"] or 0), step=50.0, key="f-monthly",
-                                  help="Default: the standard Extras II budget. One-off amounts in the budget sheet don't count as money in.")
+                                  help="Default: the standard Extras budget. One-off amounts in the budget sheet don't count as money in.")
         start = c1.text_input("Fund starts (YYYY-MM)", value=fs["start"], key="f-start")
         opening = c2.number_input("Balance at the start", value=float(fs["opening"] or 0), step=50.0, key="f-open")
         st.markdown("**Top-ups** (money put into the fund from outside the monthly budget, e.g. Aneeq's Roth). Leave Month blank for planned ones; they count in the outlook only.")
@@ -780,7 +780,7 @@ def page_projects(L: Ledger):
             zpct = c3.number_input("Zuha's share %", min_value=0, max_value=100, value=int(float(p.get("zuha_pct") or 50)),
                                    key=f"zpct-{p['id']}", disabled=split_opts[split] != "custom")
             sec_names = [l for _, l in SECTIONS]
-            cur = next((l for k, l in SECTIONS if k == (p.get("section") or DEFAULT_SECTION)), "Extras II")
+            cur = next((l for k, l in SECTIONS if k == (p.get("section") or DEFAULT_SECTION)), "Extras")
             sec = c2.selectbox("Counts under", sec_names, index=sec_names.index(cur), key=f"sec-{p['id']}")
             if st.button("Save changes", key=f"save-{p['id']}", type="primary"):
                 projects = fresh()[1].projects

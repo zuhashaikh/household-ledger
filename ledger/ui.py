@@ -196,7 +196,7 @@ def sections(L: Ledger, mo: str) -> str:
     zero = dict(zuha=0.0, aneeq=0.0, shared=0.0, unset=0.0)
     cols = ["zuha", "aneeq"] + [k for k in ("shared", "unset") if any(abs(r.get(k, 0)) >= .5 for r in rows.values())]
     out = []
-    # Extras II is a running fund: what's available this month is the fund balance carried in plus this month's budget.
+    # Extras is a running fund: what's available this month is the fund balance carried in plus this month's budget.
     budgets = dict(sm["budget"])
     x2_why = ""
     fr = next((r for r in L.fund(through=mo)["rows"] if r["month"] == mo), None)
@@ -231,9 +231,9 @@ def sections(L: Ledger, mo: str) -> str:
     btot = sum(budgets.get(k, 0) for k, _ in SECTIONS)
     out.append(f'<tr class="tot"><td>Total</td>{"".join(f"<td class=r>{m(allr[c])}</td>" for c in cols)}<td class="r num">{m(tot)}</td><td class="r num">{m(btot) if btot else "–"}</td><td></td></tr>')
     head = "".join(f'<th class="r">{e(PAYER_LABEL[k])}</th>' for k in cols)
-    note = ('Big expenses count under Extras II in the month they&#39;re charged. Extras II works as a running fund: '
-            'what isn&#39;t spent carries forward, and leftover Core and Extras I money is added once a month is closed. '
-            'So the Extras II budget shown here is what&#39;s really available this month: this month&#39;s Extras II budget plus the fund '
+    note = ('Big expenses count under Extras in the month they&#39;re charged. Extras works as a running fund: '
+            'what isn&#39;t spent carries forward, and leftover Regulars money is added once a month is closed. '
+            'So the Extras budget shown here is what&#39;s really available this month: this month&#39;s Extras budget plus the fund '
             'balance from earlier months (less, if earlier months already spent into it).')
     return (f'<div class="lg-h2">By section and account, {e(month_label(mo))}</div>'
             f'<div class="lg-scroll"><table class="lg-table"><thead><tr><th>Section</th>{head}<th class="r">Total</th><th class="r">Budget</th><th></th></tr></thead>'
@@ -365,7 +365,7 @@ def big_card(L: Ledger, p: dict) -> str:
     z = s["z_pct"]
     split_txt = "50:50" if abs(z - .5) < 1e-9 else ("All Zuha" if z >= .999 else "All Aneeq" if z <= .001 else f"{z*100:.0f}% Zuha / {100 - z*100:.0f}% Aneeq")
     owners = sorted({i["who"] for i in p.get("items") or [] if i.get("who")})
-    fhead = f'Split {split_txt} · paid from the Extras II fund' + (" · some items belong to one person" if owners else "")
+    fhead = f'Split {split_txt} · paid from the big-ticket fund' + (" · some items belong to one person" if owners else "")
     ps = L.proj_settle(p)
     an = (f'<p class="lg-note" style="margin:8px 0 0"><span class="dot d-aneeq"></span><b>Aneeq&#39;s share of charges so far: {m(ps["share"])}</b>'
           f' · paid on his own cards {m(ps["direct"])}.</p>') if abs(ps["share"]) >= 1 else ""
@@ -378,8 +378,8 @@ def big_card(L: Ledger, p: dict) -> str:
             '<div class="lg-cols">'
             f'<div><div class="lg-eyebrow" style="margin-bottom:6px">Items</div><div class="lg-scroll"><table class="lg-table"><thead><tr><th>Item</th><th>Whose</th><th class="r">Estimated</th><th class="r">Spent so far</th></tr></thead><tbody>{items or "<tr><td colspan=4 class=lg-muted>No items yet.</td></tr>"}</tbody></table></div></div>'
             f'<div><div class="lg-eyebrow" style="margin-bottom:6px">How it&#39;s paid for</div><p class="lg-note" style="margin:0">{fhead}. '
-            'Each charge comes out of the Extras II fund. In the settle-up, Aneeq covers his share of charges Zuha paid after Core and Extras I; '
-            'if he sends more, it counts as him paying more of Extras II, before any credit.</p>' + an + '</div>'
+            'Each charge comes out of the big-ticket fund. In the settle-up, Aneeq covers his share of charges Zuha paid after Regulars; '
+            'if he sends more, it counts as him paying more of Extras, before any credit.</p>' + an + '</div>'
             f'</div>{charges_html}</div>')
 
 
@@ -411,14 +411,14 @@ def settle(L: Ledger, mo: str | None = None) -> str:
     return ('<div class="lg-summary" style="grid-template-columns:1fr"><div><span class="lg-eyebrow">Settle-up</span>'
             f'<span class="big num" style="color:var(--{col})">{verdict}</span>{ahead_html}</div></div>'
             '<details class="how"><summary>How this is worked out</summary><p class="lg-note"><b>Due each month</b>: Aneeq&#39;s lines, his half of shared lines and his share of big expenses that Zuha paid, '
-            'plus money Zuha sent him. If he paid for more of Zuha&#39;s share than she did of his, that extra is absorbed against Core and Extras I '
-            'that month (Zuha never owes him). <b>Money he sends</b> pays, in order: anything owed from earlier months, Core, Extras I, '
-            'his share of Extras II and big expenses, then money Zuha sent him. Anything beyond that goes to more of that month&#39;s Extras II '
-            'and big expenses (he paid more than half of them, noted as a percentage), then, while the Extras II fund is in deficit, toward '
-            'Extras II Zuha paid in earlier months. Only what&#39;s left after that is credit toward his next month&#39;s dues.</p></details>'
+            'plus money Zuha sent him. If he paid for more of Zuha&#39;s share than she did of his, that extra is absorbed against Regulars '
+            'that month (Zuha never owes him). <b>Money he sends</b> pays, in order: anything owed from earlier months, Regulars, '
+            'his share of Extras and big expenses, then money Zuha sent him. Anything beyond that goes to more of that month&#39;s Extras '
+            'and big expenses (he paid more than half of them, noted as a percentage), then, while the big-ticket fund is in deficit, toward '
+            'Extras Zuha paid in earlier months. Only what&#39;s left after that is credit toward his next month&#39;s dues.</p></details>'
             '<div class="lg-scroll" style="margin-top:12px"><table class="lg-table"><thead><tr><th>Month</th><th class="r">Start of month</th>'
             '<th class="r">His share Zuha paid</th><th class="r">Zuha sent him</th><th class="r">His extra, absorbed</th><th class="r">Due this month</th>'
-            '<th class="r">He sent</th><th class="r">Extras II he covered</th><th class="r">End of month</th></tr></thead>'
+            '<th class="r">He sent</th><th class="r">Extras he covered</th><th class="r">End of month</th></tr></thead>'
             f'<tbody>{body}</tbody></table></div>' + settle_breakdown(L, rows, mo))
 
 
@@ -441,15 +441,15 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
     else:
         end = '<b class="good-t">All paid</b>'
     if r["x2_extra"] >= .005:
-        trs.append(f'<tr><td><b>More of Extras II and big expenses</b><span class="why">beyond his half</span></td><td class="r num">–</td><td class="r num">–</td>'
+        trs.append(f'<tr><td><b>More of Extras and big expenses</b><span class="why">beyond his half</span></td><td class="r num">–</td><td class="r num">–</td>'
                    f'<td class="r num">{m(r["x2_extra"], True)}</td><td class="r num"><span class="good-t">paid</span></td></tr>')
     if r["x2_to_deficit"] >= .005:
-        trs.append(f'<tr><td><b>Extras II overspending from earlier months</b><span class="why">fund was {m(r["x2_deficit"])} in deficit</span></td>'
+        trs.append(f'<tr><td><b>Extras overspending from earlier months</b><span class="why">fund was {m(r["x2_deficit"])} in deficit</span></td>'
                    f'<td class="r num">–</td><td class="r num">–</td><td class="r num">{m(r["x2_to_deficit"], True)}</td><td class="r num"><span class="good-t">paid</span></td></tr>')
     if r["x2_pct"] is not None and r["x2_total"] >= 1:
         half = r["x2_total"] / 2
         more = max(0.0, r["x2_his"] - half)
-        end += (f'<br><span class="dot d-aneeq"></span>Of {e(month_label(r["month"]).split()[0])}&#39;s {m(r["x2_total"], True)} of Extras II and big expenses, '
+        end += (f'<br><span class="dot d-aneeq"></span>Of {e(month_label(r["month"]).split()[0])}&#39;s {m(r["x2_total"], True)} of Extras and big expenses, '
                 f'<b>Aneeq covered {m(r["x2_his"], True)}</b>'
                 + (f' <span class="lg-muted">(his half, {m(half, True)}, plus {m(more, True)} of yours)</span>' if more >= .5 else
                    (f' <span class="lg-muted">(his half is {m(half, True)})</span>' if r["x2_his"] < half - .5 else ' <span class="lg-muted">(his half)</span>')))
@@ -475,9 +475,9 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
                '<p class="lg-note">If something here isn&#39;t really money between you, open it on This month under Other charges → Money between you '
                'and tick <b>Not between us</b>.</p>') if tx_rows else ""
     return (f'<div class="lg-h2">Where Aneeq&#39;s money went, {e(month_label(r["month"]))}</div>'
-            f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays, in order: anything owed from earlier months, Core, Extras I, '
-            f'his share of Extras II and big expenses, other, money Zuha sent him, then more of Extras II and big expenses, '
-            f'then, if the Extras II fund is in deficit, Extras II you paid in earlier months. Only what&#39;s left after that is credit for next month.{ab}</p>'
+            f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays, in order: anything owed from earlier months, Regulars, '
+            f'his share of Extras and big expenses, other, money Zuha sent him, then more of Extras and big expenses, '
+            f'then, if the big-ticket fund is in deficit, Extras you paid in earlier months. Only what&#39;s left after that is credit for next month.{ab}</p>'
             '<div class="lg-scroll"><table class="lg-table"><thead><tr><th>In order</th><th class="r">He owed</th>'
             '<th class="r">Covered by his own spending</th><th class="r">Paid from money he sent</th><th class="r">Still owed</th></tr></thead>'
             f'<tbody>{"".join(trs) or "<tr><td colspan=5 class=lg-muted>Nothing owed this month.</td></tr>"}'
@@ -515,7 +515,7 @@ def person_budget(L: Ledger, mo: str, who: str) -> str:
     if who == "aneeq" and pb["paid_by_them"] < .5:
         note = ('<p class="lg-note" style="color:var(--warn)">Aneeq&#39;s accounts aren&#39;t in the ledger yet, so this only shows what was '
                 'paid from Zuha&#39;s accounts on his lines. It fills in once his Wells Fargo is synced or uploaded.</p>')
-    note += ('<p class="lg-note">Core and Extras I only. Extras II is a shared fund: see the Extras II fund on the Overview and Big expenses tabs.</p>')
+    note += ('<p class="lg-note">Regulars only. Extras is a shared fund: see the big-ticket fund on the Overview and Big expenses tabs.</p>')
     if pb["unassigned"] >= 1:
         note += (f'<p class="lg-note">{m(pb["unassigned"])} of spending this month has no person yet and isn&#39;t counted for anyone. '
                  'Assign it on This month under Other charges.</p>')
@@ -540,12 +540,12 @@ def fund_panel(L: Ledger, mo: str | None = None, compact: bool = False, table_on
         outlook = (f'<span class="big num" style="color:var(--good)">{m(F["low"])}</span><span class="lg-muted" style="font-size:13px">'
                    'after planned big expenses</span>')
     head = ('<div class="lg-summary">'
-            f'<div><span class="lg-eyebrow">Extras II fund, end of {e(month_label(cur["month"]).split()[0])}</span>'
+            f'<div><span class="lg-eyebrow">big-ticket fund, end of {e(month_label(cur["month"]).split()[0])}</span>'
             f'<span class="big num" style="color:var(--{col})">{m(bal)}</span><span class="lg-muted" style="font-size:13px">'
             f'{"saved up" if bal >= 0 else "spent ahead of future months"}</span></div>'
             f'<div><span class="lg-eyebrow">{e(month_label(cur["month"]).split()[0])}: in / out</span>'
             f'<span class="big num">+{m(cur["x2"] + cur["leftover"] + cur["topups"])} <span class="lg-muted" style="font-size:20px">/</span> −{m(cur["regular"] + cur["big"])}</span>'
-            f'<span class="lg-muted" style="font-size:13px">{"leftover from Core &amp; Extras I counted" if cur["closed"] else "Core &amp; Extras I leftover counts once the month is over"}</span></div>'
+            f'<span class="lg-muted" style="font-size:13px">{"leftover from Regulars counted" if cur["closed"] else "Regulars leftover counts once the month is over"}</span></div>'
             f'<div><span class="lg-eyebrow">Outlook</span>{outlook}</div></div>')
     if compact:
         return head
@@ -557,22 +557,22 @@ def fund_panel(L: Ledger, mo: str | None = None, compact: bool = False, table_on
                    f'<td class="r num">{("+" + m(r["topups"])) if r["topups"] else "–"}</td><td class="r num">−{m(r["regular"])}</td>'
                    f'<td style="font-size:13px">{big}</td><td class="r num"><b style="color:var(--{"good" if r["balance"] >= 0 else "bad"})">{m(r["balance"])}</b></td></tr>')
     plan = " · ".join(f'{e(k)} {m(v)}' for k, v in F["planned"].items())
-    proj = (f'<p class="lg-note">Outlook: the standard Extras II budget is {m(F["std"])}/month and recurring Extras II spending has averaged '
+    proj = (f'<p class="lg-note">Outlook: the standard Extras budget is {m(F["std"])}/month and recurring Extras spending has averaged '
             f'{m(F["everyday"])}, so about {m(F["per_month"])}/month is left for big expenses. Still planned (estimate less spent so far): {plan or "nothing"}'
-            + (f'; undated top-ups {m(F["undated_topups"])}' if F["undated_topups"] else "") + '. Leftover from Core and Extras I comes on top of this.</p>')
+            + (f'; undated top-ups {m(F["undated_topups"])}' if F["undated_topups"] else "") + '. Leftover from Regulars comes on top of this.</p>')
     pending = [r for r in F["pending"]]
-    warn = ('<p class="lg-note">The current month&#39;s Core and Extras I leftover is added once the month is over. Statements that come in '
+    warn = ('<p class="lg-note">The current month&#39;s Regulars leftover is added once the month is over. Statements that come in '
             'later still update it.</p>' if pending else "")
     if table_only:
         head = proj = ""
     return (head + proj + warn +
             '<div class="lg-scroll" style="margin-top:10px"><table class="lg-table"><thead><tr><th>Month</th><th class="r">Goes in</th>'
-            '<th class="r">Core &amp; Extras I leftover</th><th class="r">Top-ups</th><th class="r">Everyday Extras II spent</th><th>Big expenses spent</th><th class="r">Fund balance</th></tr></thead>'
+            '<th class="r">Regulars leftover</th><th class="r">Top-ups</th><th class="r">Everyday Extras spent</th><th>Big expenses spent</th><th class="r">Fund balance</th></tr></thead>'
             f'<tbody>{"".join(trs)}</tbody></table></div>')
 
 def budget_cards(L: Ledger, mo: str) -> str:
-    """Two cards for a quick check: regular spending (Core + Extras I) against its budget, and Extras II / big-ticket
-    spending against what the Extras II fund has for this month."""
+    """Two cards for a quick check: regular spending (Regulars) against its budget, and Extras / big-ticket
+    spending against what the big-ticket fund has for this month."""
     sm = L.section_matrix(mo)
     rows, bud = sm["rows"], sm["budget"]
     z = dict(zuha=0.0, aneeq=0.0, shared=0.0, unset=0.0)
@@ -608,7 +608,6 @@ def budget_cards(L: Ledger, mo: str) -> str:
         return f'<span class="pill {"near" if spent > budget * .85 else "ok"}">{m(budget - spent)} left</span>'
 
     # Regulars
-    core, x1 = add("Home Budget"), add("Extras I")
     reg = add("Home Budget", "Extras I")
     reg_tot = sum(reg.values())
     reg_bud = bud.get("Home Budget", 0) + bud.get("Extras I", 0)
@@ -618,11 +617,11 @@ def budget_cards(L: Ledger, mo: str) -> str:
     reg_lines = sorted({c for c in plan if L.plan["groups"].get(c) in ("Home Budget", "Extras I") and not L.is_excluded(c)}
                        | {c for c, r in br.items() if L.plan["groups"].get(c) in ("Home Budget", "Extras I") and abs(r["all"]) >= .5},
                        key=lambda c: (L.plan["groups"].get(c) != "Home Budget", -float(plan.get(c) or 0), c.lower()))
-    line_rows = "".join(f'<div class="rowline"><span>{e(c)} <span style="opacity:.7">· {"Core" if L.plan["groups"].get(c) == "Home Budget" else "Extras I"}</span></span>'
+    line_rows = "".join(f'<div class="rowline"><span>{e(c)}</span>'
                         f'<span><b class="num">{m(br[c]["all"]) if c in br else "$0"}</b> of {m(float(plan.get(c) or 0))}</span></div>' for c in reg_lines)
     details = (f'<details style="font-size:13px"><summary style="cursor:pointer;color:var(--muted)">Show all {len(reg_lines)} lines in this budget</summary>'
                f'{line_rows}</details>')
-    # Extras II position (needed to say where the regulars' leftover goes)
+    # Extras position (needed to say where the regulars' leftover goes)
     _fr = next((r for r in L.fund(through=mo)["rows"] if r["month"] == mo), None)
     closed = bool(_fr and _fr["closed"])
     x2_spent_now = sum(add(DEFAULT_SECTION, "big:" + DEFAULT_SECTION).values())
@@ -630,30 +629,28 @@ def budget_cards(L: Ledger, mo: str) -> str:
     x2_short = max(0.0, x2_spent_now - x2_avail_now)
     reg_left = reg_bud - reg_tot
     if reg_left > .5 and closed:
-        reg_pill = f'<span class="pill nobud">{m(reg_left)} under · moved to Extras II</span>'
+        reg_pill = f'<span class="pill nobud">{m(reg_left)} under · moved to Extras</span>'
         reg_note = (f'<div class="rowline" style="color:var(--ink)"><span>{m(reg_left)} under budget</span>'
-                    '<span>already added to the Extras II fund (month closed)</span></div>')
+                    '<span>already added to the big-ticket fund (month closed)</span></div>')
     elif reg_left > .5 and x2_short > .5:
         used = min(reg_left, x2_short)
         rest = reg_left - used
-        reg_pill = (f'<span class="pill over">{m(reg_left)} under · all used by Extras II</span>' if rest < .5 else
+        reg_pill = (f'<span class="pill over">{m(reg_left)} under · all used by Extras</span>' if rest < .5 else
                     f'<span class="pill near">{m(rest)} truly left</span>')
         reg_note = (f'<div class="rowline" style="color:var(--ink)"><span>{m(reg_left)} under budget</span>'
-                    f'<span>{m(used)} of it covers Extras II overspending{(", " + m(rest) + " left") if rest >= .5 else ""}</span></div>')
+                    f'<span>{m(used)} of it covers Extras overspending{(", " + m(rest) + " left") if rest >= .5 else ""}</span></div>')
     else:
         reg_pill = pill(reg_tot, reg_bud)
         reg_note = ""
-    reg_card = (f'<div class="lg-card"><span class="lg-eyebrow">Regulars · Core + Extras I</span>'
+    reg_card = (f'<div class="lg-card"><span class="lg-eyebrow">Regulars</span>'
                 f'<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">'
                 f'<span class="hero num">{m(reg_tot)} <small>spent</small></span></div>'
-                f'<div title="Full bar = this month&#39;s Core + Extras I budget">{bar(reg, reg_bud, reg_tot)}</div>'
+                f'<div title="Full bar = this month&#39;s Regulars budget">{bar(reg, reg_bud, reg_tot)}</div>'
                 f'<div style="font-size:13px">{payers(reg)}</div>'
-                f'<div class="rowline"><span>Core</span><span><b class="num">{m(sum(core.values()))}</b></span></div>'
-                f'<div class="rowline"><span>Extras I</span><span><b class="num">{m(sum(x1.values()))}</b></span></div>'
                 + (f'<div class="rowline"><span>Not on a budget line</span><span><b class="num">{m(other)}</b> · see Not in budget</span></div>' if abs(other) >= .5 else "")
                 + details + '</div>')
 
-    # Extras II / big-ticket
+    # Extras / big-ticket
     x2 = add(DEFAULT_SECTION, "big:" + DEFAULT_SECTION)
     x2_tot = sum(x2.values())
     everyday = sum(add(DEFAULT_SECTION).values())
@@ -669,23 +666,23 @@ def budget_cards(L: Ledger, mo: str) -> str:
                         for p in L.projects if rows.get("proj:" + p["id"]) and abs(sum(rows["proj:" + p["id"]].values())) >= .5)
     avail_txt = (f'<b class="num">{m(avail)}</b> = {m(added)} this month {"+" if carried >= 0 else "−"} {m(abs(carried))} {"saved" if carried >= 0 else "already spent"} before'
                  if abs(carried) >= .5 else f'<b class="num">{m(avail)}</b> this month')
-    x2_card = (f'<div class="lg-card"><span class="lg-eyebrow">Extras II · big-ticket</span>'
+    x2_card = (f'<div class="lg-card"><span class="lg-eyebrow">Extras · paid from the big-ticket fund</span>'
                f'<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">'
                f'<span class="hero num">{m(x2_tot)} <small>{("of " + m(avail) + " available") if avail > 0 else "spent"}</small></span>{pill(x2_tot, avail)}</div>'
                f'{bar(x2, max(avail, 0), x2_tot)}<div style="font-size:13px">{payers(x2)}</div>'
                f'<div class="rowline"><span>Available</span><span>{avail_txt}</span></div>'
-               + (f'<div class="rowline"><span>Everyday Extras II lines</span><span><b class="num">{m(everyday)}</b></span></div>' if abs(everyday) >= .5 else "")
+               + (f'<div class="rowline"><span>Everyday Extras lines</span><span><b class="num">{m(everyday)}</b></span></div>' if abs(everyday) >= .5 else "")
                + big_lines
-               + (f'<div class="rowline"><span>Extras II fund after {e(month_label(mo).split()[0])}</span><span><b class="num" style="color:var(--{"good" if end >= 0 else "bad"})">{m(end)}</b></span></div>' if end is not None else "")
+               + (f'<div class="rowline"><span>big-ticket fund after {e(month_label(mo).split()[0])}</span><span><b class="num" style="color:var(--{"good" if end >= 0 else "bad"})">{m(end)}</b></span></div>' if end is not None else "")
                + '</div>')
     net = (reg_left if not closed else 0.0) + (x2_avail_now - x2_spent_now)
     overall = (f'<div class="lg-card" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
                f'<span><span class="lg-eyebrow">Overall, {e(month_label(mo).split()[0])}</span><br>'
-               f'<span class="lg-muted" style="font-size:13px">Regulars left over, plus what the Extras II fund has left'
+               f'<span class="lg-muted" style="font-size:13px">Regulars left over, plus what the big-ticket fund has left'
                f'{" (it already includes the regulars leftover)" if closed else ""}</span></span>'
                f'<span class="hero num" style="font-family:var(--display);font-size:26px;font-weight:700;color:var(--{"good" if net >= 0 else "bad"})">'
                f'{m(abs(net))} {"ahead" if net >= 0 else "behind"}</span></div>')
-    return f'<div class="lg-two">{reg_card}{x2_card}</div><p class="lg-note">The Regulars bar fills toward this month&#39;s Core + Extras I budget.</p>'
+    return f'<div class="lg-two">{reg_card}{x2_card}</div>'
 
 
 def _mon(mo: str) -> str:
@@ -740,13 +737,13 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
     elif btz:
         btz_txt, btz_sub = e(month_label(btz)), f'at about {m(pm)}/month, before any Regulars leftover'
     else:
-        btz_txt, btz_sub = "Not at this pace", "everyday Extras II spending uses up the monthly amount"
+        btz_txt, btz_sub = "Not at this pace", "everyday Extras spending uses up the monthly amount"
     head = ('<div class="lg-summary">'
             f'<div><span class="lg-eyebrow">Big-ticket fund, end of {e(month_label(cur).split()[0])}</span>'
             f'<span class="big num" style="color:var(--{col})">{m(bal)}</span>'
             f'<span class="lg-muted" style="font-size:13px">{"saved up" if bal >= 0 else "spent ahead of future months"}</span></div>'
             f'<div><span class="lg-eyebrow">Refills by</span><span class="big num">{m(pm)}<span style="font-size:16px;color:var(--muted)">/month</span></span>'
-            f'<span class="lg-muted" style="font-size:13px">{m(F["std"])} goes in · everyday Extras II has averaged {m(F["everyday"])} · '
+            f'<span class="lg-muted" style="font-size:13px">{m(F["std"])} goes in · everyday Extras has averaged {m(F["everyday"])} · '
             'plus Regulars leftover once each month is over</span></div>'
             f'<div><span class="lg-eyebrow">Back to $0</span><span class="big">{btz_txt}</span>'
             f'<span class="lg-muted" style="font-size:13px">{btz_sub}</span></div></div>')
@@ -766,7 +763,7 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
              '<div class="lg-scroll"><table class="lg-table"><thead><tr><th>Item</th><th class="r">Still to spend</th><th>Fund can cover it around</th></tr></thead>'
              f'<tbody>{plan_rows}</tbody></table></div>') if plan_rows else ""
     return (f'<div class="lg-h2" style="margin-top:4px">Big-ticket fund</div>'
-            '<p class="lg-note" style="margin:0 0 10px">Every month the same amount goes in. Actual Extras II and big-expense spending comes out. '
+            '<p class="lg-note" style="margin:0 0 10px">Every month the same amount goes in. Actual Extras and big-expense spending comes out. '
             'After a big expense, wait until the fund is back above $0 before the next one.</p>'
             + head + f'<div style="margin:14px 0 4px">{fund_chart(rows, F["path"], F["affordable"])}</div>'
             '<p class="lg-note" style="margin-top:4px">Solid bars: what happened. Faded: the outlook at the current pace. ★ a planned item fits that month.</p>'
