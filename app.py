@@ -222,6 +222,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     """This month: totals, Regulars and Extras at a glance, then every budget line with its charges."""
     html(f'<div class="lg-month">{ui.e(month_label(m))}</div>')
     html(ui.summary(L, m))
+    html(ui.big_lifts(L, m))
     html(ui.budget_cards(L, m))
     groups = ui.line_groups(L, m)
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))

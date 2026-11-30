@@ -812,6 +812,44 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
             + faster + plans)
 
 
+def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
+    """Each person's biggest charges this month (what they paid from their own accounts or pay), plus any large
+    amount one sent the other. Card payments, transfers and anything set to Don't count are left out."""
+    lifts = {"zuha": [], "aneeq": []}
+    sent = {"zuha": 0.0, "aneeq": 0.0}
+    exp_sent = {"zuha": 0.0, "aneeq": 0.0}
+    for t in L.month_txns(mo, with_deductions=True, split=False):
+        cb = L.contrib_of(t)
+        if cb:
+            sent[cb["from"]] += abs(t["spend"])
+            if t.get("expected"):
+                exp_sent[cb["from"]] += abs(t["spend"])
+            continue
+        who = L.payer_of(t)
+        if who not in lifts or t.get("spend", 0) <= 0:
+            continue
+        pj = L.proj_of(t)
+        c = L.cat_of(t)
+        if not pj and L.is_excluded(c):
+            continue
+        lifts[who].append((t["spend"], t, ("★ " + pj["name"]) if pj else c))
+    other = {"zuha": "Aneeq", "aneeq": "Zuha"}
+    cols = []
+    for who in ("zuha", "aneeq"):
+        top = sorted(lifts[who], key=lambda x: -x[0])[:n]
+        total = sum(x[0] for x in lifts[who])
+        rows = "".join(f'<div class="rowline"><span>{e(line)}<span class="why" style="display:block;font-size:11px;color:var(--muted)">'
+                       f'{e(t["desc"][:40])} · {e(str(t["date"])[5:].replace("-", "/"))}</span></span><span><b class="num">{m(amt)}</b></span></div>'
+                       for amt, t, line in top)
+        if sent[who] >= 500:
+            rows += (f'<div class="rowline"><span>Sent {other[who]}' + (' <span class="pill exp">expected</span>' if exp_sent[who] >= .5 else "")
+                     + f'</span><span><b class="num">{m(sent[who])}</b></span></div>')
+        cols.append(f'<div class="lg-card"><span class="lg-eyebrow"><span class="dot d-{who}"></span>{PEOPLE[who]}&#39;s big lifts</span>'
+                    + (rows or f'<span class="lg-muted" style="font-size:13px">Nothing paid from {PEOPLE[who]}&#39;s accounts yet this month.</span>')
+                    + f'<div class="lg-muted" style="font-size:12px;margin-top:6px">{m(total)} paid in all this month</div></div>')
+    return f'<div class="lg-two" style="margin-top:12px">{"".join(cols)}</div>'
+
+
 def review_box(groups: list[dict], needs_person: int, not_on_line: int, dups: int = 0) -> str:
     """A short to-do list for the month: lines that look wrong and charges that need a decision."""
     items = []
