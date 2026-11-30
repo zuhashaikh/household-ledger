@@ -462,6 +462,8 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         elif ex and L.not_settle_rule(t) and not t.get("cat_override"):
             x = L.not_settle_rule(t)
             status = f"Not counted in Settle up: {ui.m(x['amount'])} from Aneeq" + (f" for {x['label']}" if x.get("label") else "")
+        elif ex and t.get("income"):
+            status = "Not spending: Zuha's income · doesn't pay down what Aneeq owes"
         elif ex and t.get("not_between"):
             status = "Not spending: you ticked Not between us" + (f" ({c})" if c else "") + " · untick it to count it in Settle up again"
         elif ex and L.never_spending(t) and not t.get("cat_override"):
@@ -556,7 +558,7 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
         "Who": st.column_config.SelectboxColumn(options=[UNSET] + WHO_OPTS[1:] + [NO_ITEM], help="Whose budget this counts toward"),
         "Item": st.column_config.SelectboxColumn(options=[NO_ITEM] + items, help="Big-expense item"),
         "Only this charge": st.column_config.CheckboxColumn(help="Tick to change just this charge. Otherwise the choice is remembered for the merchant from now on."),
-        "Zuha's income": st.column_config.CheckboxColumn(help="Tick for money from Aneeq that is really Zuha's income, like a tax refund he passed on. It still pays what he owes in Settle up, but it isn't counted as him carrying household spending."),
+        "Zuha's income": st.column_config.CheckboxColumn(help="Tick for money from Aneeq that is really Zuha's income, like a tax refund he passed on. It doesn't count in Settle up, so it doesn't pay down what he owes."),
         "Not between us": st.column_config.CheckboxColumn(help="Tick if this was matched as money between you but isn't (e.g. a payment that just mentions Wells Fargo)."),
         "Why": st.column_config.TextColumn(disabled=True, width="large", help="Why this charge is here and who it counts toward"),
         "Note": st.column_config.TextColumn(disabled=True, width="large", help="Anything unusual about this charge")}

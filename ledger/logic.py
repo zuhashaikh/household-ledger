@@ -490,8 +490,8 @@ class Ledger:
         from Aneeq = money coming INTO one of Zuha's accounts; from Zuha = money going OUT of one of her accounts.
         The same transfer on Aneeq's own account is ignored, so it's never counted twice, and a description
         match in the wrong direction (e.g. a payment that merely mentions Wells Fargo) doesn't count."""
-        if not t.get("spend") or t.get("not_between"):
-            return None
+        if not t.get("spend") or t.get("not_between") or (t.get("income") and not t.get("synthetic")):
+            return None  # "Zuha's income" (e.g. a tax refund he passed on) is hers: it doesn't pay down what Aneeq owes
         if t.get("expected"):
             return {"from": t["expected"], "match": "expected"}
         if self.not_settle_rule(t) and t.get("spend", 0) < 0:
