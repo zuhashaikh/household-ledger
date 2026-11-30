@@ -936,6 +936,22 @@ def sync_status(d: dict) -> tuple[str, bool] | None:
     return (f"Banks synced {ago(good)}", True) if good else ("Banks not synced yet", False)
 
 
+def reading_error(e: Exception) -> str:
+    """Why Claude couldn't read a statement, in plain words."""
+    t = f"{type(e).__name__} {e}".lower()
+    if "authentication" in t or "401" in t or "x-api-key" in t:
+        return ("The app's Anthropic API key isn't valid (it may have been revoked or expired). Create a new key at "
+                "console.anthropic.com → API keys, then in Streamlit open Manage app → Settings → Secrets and replace "
+                "api_key under [anthropic]. Then upload the statement again.")
+    if "credit" in t or "billing" in t or "402" in t:
+        return "The Anthropic account is out of credit. Add credit at console.anthropic.com → Billing, then try again."
+    if "overloaded" in t or "529" in t or "rate" in t or "429" in t:
+        return "Claude is busy right now. Wait a minute and try again."
+    if "timeout" in t or "connection" in t:
+        return "Couldn't reach Claude. Try again in a few minutes."
+    return f"Details: {e}"
+
+
 def bank_sync_panel(d: dict, person: str):
     urls = feed_urls()
     sync = d["config"].get("sync") or {}
@@ -1014,7 +1030,7 @@ def page_statements(L: Ledger, d: dict, person: str):
                     pend[f.name] = {"pdf": pdf, "hash": h, "res": read_statement(pdf, L, api_key, model), "name": f.name}
                     pend_hashes.add(h)
                 except Exception as e:  # noqa: BLE001 — show the reason and keep going with the others
-                    st.error(f"{f.name}: {e}")
+                    st.error(f"{f.name} wasn't read, so nothing from it was added. " + reading_error(e))
     if not api_key:
         st.warning("Add an Anthropic API key under [anthropic] in the app's secrets to read statements.")
 
