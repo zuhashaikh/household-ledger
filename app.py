@@ -98,6 +98,12 @@ def ledger_from(d: dict) -> Ledger:
                   projects=cfg.get("projects") or [], txns=d["txns"], fund_cfg=cfg.get("fund") or {})
 
 
+def ek(key: str) -> str:
+    """Key for an editable table. It changes after every save, so edits typed before a save are never re-applied to a
+    table whose rows have since moved (which could put a number on the wrong line)."""
+    return f"{key}~{st.session_state.get('v', 0)}"
+
+
 def bump():
     st.session_state["v"] = st.session_state.get("v", 0) + 1
     load_data.clear()
@@ -327,7 +333,7 @@ def page_budget(L: Ledger, m: str, person: str = "zuha"):
         "Whose": WHO_NAME.get(r["owner"], "") if r["owner"] else "", "Budget": r["planned"], "Spent": money(r["all"]),
     } for r in rows], columns=["Section", "Line", "Whose", "Budget", "Spent"])
     if not df.empty:
-        edited = exp.data_editor(df, hide_index=True, width="stretch", key=f"bud-{m}",
+        edited = exp.data_editor(df, hide_index=True, width="stretch", key=ek(f"bud-{m}"),
                                  column_config={"Section": st.column_config.SelectboxColumn(options=[l for _, l in SECTIONS] + [NOT_ON]),
                                                 "Line": st.column_config.TextColumn(disabled=True),
                                                 "Whose": st.column_config.SelectboxColumn(options=WHO_OPTS),
@@ -600,7 +606,7 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
         order = ["Date", "Merchant", "Amount", "Paid from", "Line", "Who", "Apply to", "Why"] + (["Note"] if in_line else [])
     else:
         order = [c for c in order if c != "Note"]
-    edited = st.data_editor(df, hide_index=True, width="stretch", key=key, column_config=cols, column_order=order)
+    edited = st.data_editor(df, hide_index=True, width="stretch", key=ek(key), column_config=cols, column_order=order)
     if st.button("Save changes", type="primary", key=save_key):
         changes: dict[str, dict] = {}
         learn: dict[str, dict] = {}
@@ -712,7 +718,7 @@ def page_unbudgeted(L: Ledger, m: str | None):
                         "Paid from": PAID_NAME.get(L.payer_of(t) or "", UNSET), "Account": t.get("account", ""),
                         "Category now": c, "Assign to": KEEP, "Apply to": APPLY_ALL} for t, c in rows])
     ids = [t["id"] for t, _ in rows]
-    ed = st.data_editor(df, hide_index=True, width="stretch", key=f"nib-{scope}-{m}",
+    ed = st.data_editor(df, hide_index=True, width="stretch", key=ek(f"nib-{scope}-{m}"),
                         column_config={"Date": st.column_config.TextColumn(disabled=True, width="small"),
                                        "Merchant": st.column_config.TextColumn(disabled=True, width="medium"),
                                        "Amount": st.column_config.NumberColumn(format="dollar", disabled=True, width="small"),
@@ -769,7 +775,7 @@ def page_fund(L: Ledger, m: str | None = None):
         tdf = pd.DataFrame([{"Month": t.get("month") or "", "Whose money": {"zuha": "🟣 Zuha", "aneeq": "🔵 Aneeq"}.get(t.get("who"), ""),
                              "Amount": float(t.get("amount") or 0), "Note": t.get("note", "")} for t in fs["topups"]],
                            columns=["Month", "Whose money", "Amount", "Note"])
-        ted = st.data_editor(tdf, hide_index=True, width="stretch", num_rows="dynamic", key="f-tops",
+        ted = st.data_editor(tdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("f-tops"),
                              column_config={"Month": st.column_config.TextColumn(help="YYYY-MM, or blank if not yet received"),
                                             "Whose money": st.column_config.SelectboxColumn(options=["🟣 Zuha", "🔵 Aneeq"]),
                                             "Amount": st.column_config.NumberColumn(format="$%.2f")})
@@ -803,7 +809,7 @@ def page_projects(L: Ledger):
             items = pd.DataFrame([{"Item": i["name"], "Whose": WHO_NAME.get(i.get("who"), "") if i.get("who") else "",
                                    "Estimated": float(i.get("est") or 0), "Spent so far": stt["by_item"].get(i["name"], 0.0)}
                                   for i in p.get("items") or []], columns=["Item", "Whose", "Estimated", "Spent so far"])
-            ed = st.data_editor(items[["Item", "Whose", "Estimated"]], hide_index=True, width="stretch", num_rows="dynamic", key=f"items-{p['id']}",
+            ed = st.data_editor(items[["Item", "Whose", "Estimated"]], hide_index=True, width="stretch", num_rows="dynamic", key=ek(f"items-{p['id']}"),
                                 column_config={"Whose": st.column_config.SelectboxColumn(options=WHO_OPTS, help="Blank = project split"),
                                                "Estimated": st.column_config.NumberColumn(format="$%.0f")})
 
@@ -1231,7 +1237,7 @@ def page_rules(L: Ledger, d: dict):
     xdf = pd.DataFrame([{"From": PEOPLE.get(x["from"], x["from"]), "Amount": float(x["amount"]), "Day": int(x.get("day") or 31),
                          "For line": x.get("for_line") or "", "Starting": x.get("start") or ""} for x in L.expected_transfers()],
                        columns=["From", "Amount", "Day", "For line", "Starting"])
-    xed = st.data_editor(xdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-expected",
+    xed = st.data_editor(xdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-expected"),
                          column_config={"From": st.column_config.SelectboxColumn(options=["Aneeq", "Zuha"]),
                                         "Amount": st.column_config.NumberColumn(format="$%.2f", min_value=0),
                                         "Day": st.column_config.NumberColumn(min_value=1, max_value=31, step=1, help="Day of the month it's due"),
@@ -1241,20 +1247,20 @@ def page_rules(L: Ledger, d: dict):
     st.markdown("**Never counted in Settle up** (transfers of exactly this amount, within $1)")
     ndf = pd.DataFrame([{"From": PEOPLE.get(x.get("from") or "aneeq"), "Amount": float(x["amount"]), "What it is": x.get("label") or ""}
                         for x in L.not_settle_amounts()], columns=["From", "Amount", "What it is"])
-    ned = st.data_editor(ndf, hide_index=True, width="stretch", num_rows="dynamic", key="r-notsettle",
+    ned = st.data_editor(ndf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-notsettle"),
                          column_config={"From": st.column_config.SelectboxColumn(options=["Aneeq", "Zuha"]),
                                         "Amount": st.column_config.NumberColumn(format="$%.2f", min_value=0)})
 
     st.markdown("**Payees that always go to one line** (wins over remembered merchants)")
     pldf = pd.DataFrame([{"Paid to (description contains)": x["match"], "Line": x["line"]} for x in L.payee_rules()],
                         columns=["Paid to (description contains)", "Line"])
-    pled = st.data_editor(pldf, hide_index=True, width="stretch", num_rows="dynamic", key="r-payee",
+    pled = st.data_editor(pldf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-payee"),
                           column_config={"Line": st.column_config.SelectboxColumn(options=lines_all)})
 
     st.markdown("**Split between lines** (one payment that covers more than one line)")
     spdf = pd.DataFrame([{"Name": x.get("label") or "", "Description matches": x["match"], "Lines": ", ".join(x["lines"])} for x in L.split_rules()],
                         columns=["Name", "Description matches", "Lines"])
-    sped = st.data_editor(spdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-split",
+    sped = st.data_editor(spdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-split"),
                           column_config={"Lines": st.column_config.TextColumn(help="Line names separated by commas, exactly as on Budget lines"),
                                          "Description matches": st.column_config.TextColumn(help="Words from the description; use | between alternatives")})
     st.caption("Colours: 🟣 Zuha · 🔵 Aneeq · 🟡 Shared. A charge's person comes from the first match: a one-off choice, "
@@ -1264,14 +1270,14 @@ def page_rules(L: Ledger, d: dict):
     accts = sorted(set(L.accounts()) | set(rules["payer"]))
     inv = {v: k for k, v in PAYER_OPTS.items()}
     adf = pd.DataFrame([{"Account": a, "Paid by": inv.get(rules["payer"].get(a), "")} for a in accts], columns=["Account", "Paid by"])
-    aed = st.data_editor(adf, hide_index=True, width="stretch", key="r-acct",
+    aed = st.data_editor(adf, hide_index=True, width="stretch", key=ek("r-acct"),
                          column_config={"Account": st.column_config.TextColumn(disabled=True),
                                         "Paid by": st.column_config.SelectboxColumn(options=list(PAYER_OPTS))})
 
     st.markdown("**Money between you** (incoming or outgoing transfers whose description contains this text)")
     cdf = pd.DataFrame([{"Description contains": c["match"], "From": PEOPLE[c["from"]]} for c in rules["contrib"]],
                        columns=["Description contains", "From"])
-    ced = st.data_editor(cdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-contrib",
+    ced = st.data_editor(cdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-contrib"),
                          column_config={"From": st.column_config.SelectboxColumn(options=["Aneeq", "Zuha"])})
 
     lines = L.budget_lines()
@@ -1281,7 +1287,7 @@ def page_rules(L: Ledger, d: dict):
     lrdf = pd.DataFrame([{"Merchant": k, "Line": v.get("line", "") or ("★ " + pn) if (pn := {p["id"]: p["name"] for p in L.projects}.get(v.get("project"))) else v.get("line", ""),
                           "Who": WHO_NAME.get(v.get("who"), "")} for k, v in sorted(lrn.items())],
                         columns=["Merchant", "Line", "Who"])
-    lred = st.data_editor(lrdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-learn",
+    lred = st.data_editor(lrdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-learn"),
                           column_config={"Merchant": st.column_config.TextColumn(disabled=False),
                                          "Line": st.column_config.SelectboxColumn(options=[""] + L.all_categories() + ["★ " + p["name"] for p in L.projects]),
                                          "Who": st.column_config.SelectboxColumn(options=WHO_OPTS)})
@@ -1290,21 +1296,21 @@ def page_rules(L: Ledger, d: dict):
     pnames = {p["id"]: p["name"] for p in L.projects}
     prdf = pd.DataFrame([{"Description matches": x["match"], "Big expense": pnames.get(x["project"], "")} for x in L.proj_rules()],
                         columns=["Description matches", "Big expense"])
-    pred = st.data_editor(prdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-proj",
+    pred = st.data_editor(prdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-proj"),
                           column_config={"Description matches": st.column_config.TextColumn(help="Words from the description, e.g. wayfair; use | between alternatives"),
                                          "Big expense": st.column_config.SelectboxColumn(options=list(pnames.values()))})
 
     st.markdown("**Billed for next month** (charges from these merchants on or after the given day count in the following month)")
     sdf = pd.DataFrame([{"Merchant contains": x["match"], "From day": int(x.get("from_day") or 20)} for x in L.shift_rules()],
                        columns=["Merchant contains", "From day"])
-    shed = st.data_editor(sdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-shift",
+    shed = st.data_editor(sdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-shift"),
                           column_config={"Merchant contains": st.column_config.TextColumn(help="Lowercase words from the merchant name, e.g. ota scuba swim"),
                                          "From day": st.column_config.NumberColumn(min_value=1, max_value=31, step=1)})
 
     st.markdown("**Taken from pay** (counted as spent every month without a statement, e.g. insurance deducted from a paycheck)")
     ddf = pd.DataFrame([{"Line": x["line"], "Whose pay": PEOPLE.get(x.get("who") or "zuha"), "Amount": float(x["amount"]) if x.get("amount") else None}
                         for x in L.deductions()], columns=["Line", "Whose pay", "Amount"])
-    ded = st.data_editor(ddf, hide_index=True, width="stretch", num_rows="dynamic", key="r-ded",
+    ded = st.data_editor(ddf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-ded"),
                          column_config={"Line": st.column_config.SelectboxColumn(options=L.budget_lines()),
                                         "Whose pay": st.column_config.SelectboxColumn(options=["Zuha", "Aneeq"]),
                                         "Amount": st.column_config.NumberColumn(format="$%.2f", help="Blank = that month's budget for the line")})
@@ -1312,7 +1318,7 @@ def page_rules(L: Ledger, d: dict):
     st.markdown("**Store rules** (any charge naming the store goes to the line)")
     pdf = pd.DataFrame([{"Store": r.get("label") or r["match"], "Matches": r["match"], "Except": r.get("not", ""), "Line": r["cat"]}
                         for r in rules["patcat"]], columns=["Store", "Matches", "Except", "Line"])
-    ped = st.data_editor(pdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-pat",
+    ped = st.data_editor(pdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-pat"),
                          column_config={"Line": st.column_config.SelectboxColumn(options=lines),
                                         "Matches": st.column_config.TextColumn(help="Lowercase word(s), e.g. costco or (walmart|wm supercenter)"),
                                         "Except": st.column_config.TextColumn(help="e.g. costco gas")})
@@ -1321,7 +1327,7 @@ def page_rules(L: Ledger, d: dict):
     mks = sorted(set(rules["merchant"]) | set(rules["recat"]))
     mdf = pd.DataFrame([{"Merchant": k, "Line": rules["recat"].get(k, ""), "Counts toward": WHO_NAME.get(rules["merchant"].get(k), "") if rules["merchant"].get(k) else ""}
                         for k in mks], columns=["Merchant", "Line", "Counts toward"])
-    med = st.data_editor(mdf, hide_index=True, width="stretch", num_rows="dynamic", key="r-merch",
+    med = st.data_editor(mdf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-merch"),
                          column_config={"Line": st.column_config.SelectboxColumn(options=[""] + L.all_categories()),
                                         "Counts toward": st.column_config.SelectboxColumn(options=WHO_OPTS)})
 
@@ -1329,7 +1335,7 @@ def page_rules(L: Ledger, d: dict):
     ldf = pd.DataFrame([{"Line": c, "Whose": WHO_NAME.get(rules["category"].get(c), "") if rules["category"].get(c) else "",
                          "Counted as spending": not L.is_excluded(c)} for c in L.all_categories()],
                        columns=["Line", "Whose", "Counted as spending"])
-    led = st.data_editor(ldf, hide_index=True, width="stretch", key="r-lines",
+    led = st.data_editor(ldf, hide_index=True, width="stretch", key=ek("r-lines"),
                          column_config={"Line": st.column_config.TextColumn(disabled=True),
                                         "Whose": st.column_config.SelectboxColumn(options=WHO_OPTS)})
 
