@@ -27,6 +27,8 @@ OWN_TRANSFER = re.compile(r"\bonline transfer\b|\btransfer (to|from) (sav|chk|ch
                           r"\bxfer\b|moneyline", re.I)
 # Money between Zuha and Aneeq, as it appears on each side. It is counted once, on Zuha's accounts.
 SPOUSE_NAME = {"zuha": re.compile(r"zuha|shaikh", re.I), "aneeq": re.compile(r"aneeq|cheema", re.I)}
+# Payees whose money always goes to one line, whatever else was remembered. Zelle to Daheem Din = couple's therapy.
+FIXED_PAYEE_LINE = [(re.compile(r"daheem\s*din", re.I), "Couple's Therapy")]
 MONEY_MOVE = re.compile(r"zelle|transfer|xfer|venmo|cash app|paypal\s*\*?\s*(transfer|inst xfer)", re.I)
 # A credit that undoes an earlier charge: a reversed or returned Zelle, a cancelled payment, a chargeback.
 REVERSAL = re.compile(r"revers|returned|\breturn\b|cancel|chargeback|refund|credit adj", re.I)
@@ -410,6 +412,12 @@ class Ledger:
         return g if any(k == g for k, _ in SECTIONS) else "other"
 
     # ---------- classification ----------
+    def fixed_line(self, t: dict) -> str | None:
+        if t.get("synthetic") or t.get("spend", 0) <= 0:
+            return None
+        d = str(t.get("desc") or "")
+        return next((line for pat, line in FIXED_PAYEE_LINE if pat.search(d)), None)
+
     def pat_cat(self, t: dict) -> str | None:
         d = str(t.get("desc") or "").lower().replace("-", "")
         for r in self.rules.get("patcat") or []:
@@ -446,7 +454,7 @@ class Ledger:
             orig = self.refund_matches().get(t.get("id"))
             if orig:  # a refund or reversal counts on the same line as the charge it undoes
                 return self.cat_of(orig)
-        return (t.get("cat_override") or self.never_spending(t) or self.learned(t).get("line") or self.pat_cat(t) or self.rules["recat"].get(t.get("mk", ""))
+        return (t.get("cat_override") or self.never_spending(t) or self.fixed_line(t) or self.learned(t).get("line") or self.pat_cat(t) or self.rules["recat"].get(t.get("mk", ""))
                 or self.rules["catmap"].get(t.get("category", "")) or t.get("category") or "Uncategorized")
 
     def is_excluded(self, cat: str) -> bool:
