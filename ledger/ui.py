@@ -816,21 +816,38 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
 
 def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
     """Each person's top three lifts of the month: what they end up carrying once Settle up evens out who paid,
-    on budget lines (expected) or off them (unexpected), including their share of big expenses.
-    A line counts toward whoever it belongs to, whichever account paid; charges with no owner count toward whoever paid."""
+    on budget lines (budgeted) or off them (unexpected), including their share of big expenses.
+    A line counts toward whoever it belongs to, whichever account paid; charges with no owner count toward whoever paid.
+    Charges on "Other" (no real line) are named by what they were instead, and repeats of the same payee are summed."""
     res = L.compute(mo)
     plan = L.plan_for(mo)
-    lifts = {"zuha": [], "aneeq": []}
+    GENERIC = {"Other", "Uncategorized"}
+    clean = lambda d: re.sub(r"\s+(on \d{1,2}/\d{1,2}.*|ref\b.*|#\s*\d+.*|\d{4,}.*)$", "", str(d), flags=re.I).strip()[:40]
+    lifts = {"zuha": {}, "aneeq": {}}   # label -> item
+
+    def add(who, label, amt, expected, count=1):
+        x = lifts[who].setdefault(label, {"label": label, "amt": 0.0, "expected": expected, "count": 0})
+        x["amt"] += amt
+        x["count"] += count
+
     for r in res["cats"]:
         c = r["cat"]
-        if L.is_excluded(c) or r["all"] < .5:
+        if L.is_excluded(c) or r["all"] < .5 or c in GENERIC:
             continue
         expected = c in plan and float(plan.get(c) or 0) > 0 and c != "Unexpected Kharcha"
         paid_all = sum(v for v in r["paid"].values()) or 1.0
         for who in ("zuha", "aneeq"):
             amt = r[who] + r["shared"] / 2 + r["none"] * (r["paid"].get(who, 0) + r["paid"].get("shared", 0) / 2) / paid_all
             if amt >= .5:
-                lifts[who].append({"line": c, "amt": amt, "expected": expected, "budget": float(plan.get(c) or 0)})
+                add(who, c, amt, expected, 0)
+    # "Other": one item per payee, named by what it was; the same payee's charges are summed.
+    for t in L.month_txns(mo, with_deductions=False, split=False):
+        if t.get("spend", 0) <= 0 or L.contrib_of(t) or L.proj_of(t) or L.cat_of(t) not in GENERIC:
+            continue
+        who = L.resolve(t)[0] or L.payer_of(t)
+        shares = {"zuha": 1.0} if who == "zuha" else {"aneeq": 1.0} if who == "aneeq" else {"zuha": .5, "aneeq": .5} if who == "shared" else {}
+        for w, f in shares.items():
+            add(w, clean(t["desc"]), t["spend"] * f, False)
     for p in L.projects:
         tot = {"zuha": 0.0, "aneeq": 0.0}
         for t in L.month_txns(mo, with_deductions=False):
@@ -840,39 +857,21 @@ def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
                 tot["aneeq"] += t["spend"] - z
         for who in ("zuha", "aneeq"):
             if tot[who] >= .5:
-                lifts[who].append({"line": "★ " + p["name"], "amt": tot[who], "expected": True, "budget": 0.0})
-    # What the charges on each line were, biggest first, so "Other" and other unexpected lines say what they are.
-    descs: dict[str, list] = {}
-    for t in L.month_txns(mo, with_deductions=True, split=False):
-        if t.get("spend", 0) > 0 and not L.contrib_of(t) and not L.proj_of(t):
-            descs.setdefault(L.cat_of(t), []).append(t)
-
-    def what(c: str) -> str:
-        ts = sorted(descs.get(c, []), key=lambda t: -t["spend"])
-        name = lambda d: re.sub(r"\s+(on \d{1,2}/\d{1,2}.*|ref\b.*|#\s*\d+.*|\d{4,}.*)$", "", str(d), flags=re.I).strip()[:34]
-        return " · ".join(f'{name(t["desc"])} {m(t["spend"])}' for t in ts[:2]) + (f" · +{len(ts) - 2} more" if len(ts) > 2 else "")
+                add(who, "★ " + p["name"], tot[who], True, 0)
 
     cols = []
     for who in ("zuha", "aneeq"):
-        top = sorted(lifts[who], key=lambda x: -x["amt"])[:n]
-        for x in top:
-            if not x["line"].startswith("★"):
-                x["what"] = what(x["line"])
-            if x["line"] in ("Other", "Uncategorized") and descs.get(x["line"]):
-                top_t = max(descs[x["line"]], key=lambda t: t["spend"])
-                nm = re.sub(r"\s+(on \d{1,2}/\d{1,2}.*|ref\b.*|#\s*\d+.*|\d{4,}.*)$", "", top_t["desc"], flags=re.I).strip()[:40]
-                more_n = len(descs[x["line"]]) - 1
-                x["label"] = f"Other: {nm}" + (f" and {more_n} more" if more_n else "")
+        top = sorted((x for x in lifts[who].values() if x["amt"] >= .5), key=lambda x: -x["amt"])[:n]
         rows = "".join(
-            f'<div class="rowline"><span>{e(x.get("label") or x["line"])}<span style="display:block;font-size:11px;color:var(--muted)">'
-            f'{"budgeted" if x["expected"] else "unexpected"}' + (f' · {e(x["what"])}' if x.get("what") and not x["expected"] else "")
+            f'<div class="rowline"><span>{e(x["label"])}<span style="display:block;font-size:11px;color:var(--muted)">'
+            f'{"budgeted" if x["expected"] else "unexpected"}' + (f' · {x["count"]} payments' if x["count"] > 1 else "")
             + f'</span></span><span><b class="num">{m(x["amt"])}</b></span></div>'
             for x in top)
         cols.append(f'<div class="lg-card"><span class="lg-eyebrow"><span class="dot d-{who}"></span>{PEOPLE[who]}&#39;s big lifts</span>'
                     + (rows or f'<span class="lg-muted" style="font-size:13px">Nothing carried yet this month.</span>') + '</div>')
     return (f'<div class="lg-two" style="margin-top:12px">{"".join(cols)}</div>'
             '<p class="lg-note">What each of you carries once Settle up evens out who paid: your own lines, half of shared lines and '
-            'big expenses, budgeted or not. A charge with no owner counts toward whoever paid it.</p>')
+            'big expenses, budgeted or not. Charges not on a budget line are named by payee, with repeat payments to the same payee added up.</p>')
 
 
 def review_box(groups: list[dict], needs_person: int, not_on_line: int, dups: int = 0) -> str:
