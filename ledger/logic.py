@@ -239,30 +239,45 @@ class Ledger:
                 return x
         return None
 
+    def _expected_dues(self, x: dict, upto: str) -> list[datetime.date]:
+        """Due dates of one expected transfer, from its start month through month `upto`."""
+        y, mo = (int(v) for v in str(x.get("start") or upto).split("-"))
+        out = []
+        while f"{y:04d}-{mo:02d}" <= upto:
+            nn = datetime.date(y + mo // 12, mo % 12 + 1, 1)
+            out.append(datetime.date(y, mo, min(int(x.get("day") or 31), (nn - datetime.timedelta(days=1)).day)))
+            y, mo = nn.year, nn.month
+        return out
+
     def expected_txns(self, m: str, today: datetime.date | None = None) -> list[dict]:
+        """Placeholders for expected transfers that haven't shown up yet. Real transfers (same person, same amount
+        within $1) are matched to due dates in date order: each one fills the oldest due date that is still waiting,
+        as long as it came no more than 15 days before that date. So a late payment fills the month it was late for,
+        an early one fills the month it was early for, and no month ever counts both the placeholder and the real one."""
         today = today or datetime.date.today()
-        y, mo = (int(v) for v in m.split("-"))
-        nxt = datetime.date(y + mo // 12, mo % 12 + 1, 1)
-        last_day = (nxt - datetime.timedelta(days=1)).day
         out = []
         for x in self.expected_transfers():
             if m < str(x.get("start") or "0000-00"):
                 continue
-            day = min(int(x.get("day") or last_day), last_day)
-            due = datetime.date(y, mo, day)
-            if due > today:
-                continue
             amt = float(x["amount"])
-            lo, hi = (due - datetime.timedelta(days=20)).isoformat(), (nxt + datetime.timedelta(days=6)).isoformat()
-            arrived = any(lo <= str(t.get("date", "")) <= hi and abs(abs(t.get("spend", 0)) - amt) < 1 and t.get("spend", 0) < 0
-                          and (self.contrib_of(t) or {}).get("from") == x["from"] for t in self.txns)
-            if arrived:
-                continue
-            who = PEOPLE.get(x["from"], x["from"])
-            out.append({"id": f"exp:{m}:{x['from']}:{int(amt)}", "month": m, "date": due.isoformat(), "synthetic": True,
-                        "expected": x["from"], "desc": f"Expected: {who}'s ${amt:,.0f}" + (f" for {x['for_line']}" if x.get("for_line") else "")
-                        + " (not in the bank feed yet)", "spend": -amt, "category": "Transfer", "account": "Expected transfer",
-                        "payer": "zuha", "for_line": x.get("for_line"), "mk": ""})
+            dues = [d for d in self._expected_dues(x, max(m, today.strftime("%Y-%m"))) if d <= today or d.strftime("%Y-%m") <= m]
+            reals = sorted(str(t.get("date", ""))[:10] for t in self.txns
+                           if t.get("spend", 0) < 0 and abs(abs(t["spend"]) - amt) < 1
+                           and (self.contrib_of(t) or {}).get("from") == x["from"])
+            filled = set()
+            for r in reals:
+                for d in dues:
+                    if d not in filled and (d - datetime.timedelta(days=15)).isoformat() <= r:
+                        filled.add(d)
+                        break
+            for d in dues:
+                if d.strftime("%Y-%m") != m or d in filled or d > today:
+                    continue
+                who = PEOPLE.get(x["from"], x["from"])
+                out.append({"id": f"exp:{m}:{x['from']}:{int(amt)}", "month": m, "date": d.isoformat(), "synthetic": True,
+                            "expected": x["from"], "desc": f"Expected: {who}'s ${amt:,.0f}" + (f" for {x['for_line']}" if x.get("for_line") else "")
+                            + " (not in the bank feed yet)", "spend": -amt, "category": "Transfer", "account": "Expected transfer",
+                            "payer": "zuha", "for_line": x.get("for_line"), "mk": ""})
         return out
 
     def split_rules(self) -> list[dict]:
