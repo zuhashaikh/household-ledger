@@ -243,18 +243,19 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     html('<div class="lg-h2">Other charges</div><p class="lg-note" style="margin:0 0 8px">Charges that aren&#39;t on a budget line, '
          'big expenses, money between you, and what isn&#39;t counted. Fix them here the same way.</p>')
     recs = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
+    NOT_COUNTED = "Not counted (card payments, transfers, 🚫)"
     buckets = [("Not on a budget line", lambda r: r["flags"]["nib"]),
                ("Needs a person", lambda r: not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"]) and not r["flags"]["nib"]),
                ("Big expenses", lambda r: r["flags"]["pj"] and not r["flags"]["cb"]),
-               ("Money between you", lambda r: r["flags"]["cb"] or bool(r["t"].get("not_between"))),
-               ("Not counted (card payments, transfers, 🚫)", lambda r: r["flags"]["ex"])]
+               ("Money between you", lambda r: r["flags"]["cb"]),  # rows ticked "Not between us" drop out (they land under Not counted or their line)
+               (NOT_COUNTED, lambda r: r["flags"]["ex"])]
     for name, test in buckets:
         rows = [r for r in recs if test(r)]
         total = sum(r["t"]["spend"] for r in rows)
         head = f"**{name}**  ·  {len(rows)} charge{'s' if len(rows) != 1 else ''}" + (f"  ·  {ui.m(total)}" if rows else "")
         with st.expander(head.replace("$", "\\$")):
             if rows:
-                tx_editor(L, m, rows, key=f"oth-{m}-{name}", save_key=f"save-oth-{m}-{name}", compact=name != "Money between you")
+                tx_editor(L, m, rows, key=f"oth-{m}-{name}", save_key=f"save-oth-{m}-{name}", compact=name not in ("Money between you", NOT_COUNTED))
             else:
                 html('<p class="lg-note" style="margin:4px 0">Nothing here this month.</p>')
     with st.expander("**Search all charges this month**"):
@@ -454,6 +455,8 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
             status = f"Big expense: {pj['name']}"
         elif sp:
             status = "Split: " + " · ".join(f"{x['cat_override']} {ui.m(x['spend'], True)}" for x in sp) + " (set a Line to override)"
+        elif ex and t.get("not_between"):
+            status = "Not counted: you ticked Not between us" + (f" ({c})" if c else "") + " · untick it to count it in Settle up again"
         elif ex and L.never_spending(t) and not t.get("cat_override"):
             d = t.get("desc") or ""
             status = ("Not counted: money between you, already counted from Zuha's side" if L.payer_of(t) == "aneeq" and L.never_spending(t) == "Transfer" and ("zuha" in d.lower() or "shaikh" in d.lower())
@@ -513,7 +516,7 @@ def page_transactions(L: Ledger, m: str, person: str):
     for r in tx_records(L, L.month_txns(m, with_deductions=False, split=False)):
         f, t = r["flags"], r["t"]
         keep = {"Needs a person": not (f["who"] or f["ex"] or f["cb"] or f["pj"]), "All": True, "Big expenses": f["pj"] and not f["cb"],
-                "Not in budget": f["nib"], "Money between you": f["cb"] or bool(t.get("not_between")), "Not counted": f["ex"]}[show]
+                "Not in budget": f["nib"], "Money between you": f["cb"], "Not counted": f["ex"]}[show]
         if keep and not (q and q not in f"{t['desc']} {r['c']} {t.get('account','')}".lower()):
             rows.append(r)
     if not rows:
