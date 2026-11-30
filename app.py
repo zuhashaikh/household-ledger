@@ -221,7 +221,8 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
     needs = sum(1 for r in recs_all if not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"]) and not r["flags"]["nib"])
     nib = sum(1 for r in recs_all if r["flags"]["nib"])
-    html(ui.review_box(groups, needs, nib))
+    dups = L.possible_duplicates(m)
+    html(ui.review_box(groups, needs, nib, len(dups)))
     close_month_toggle(L, m, f"close-ov-{m}")
     html(f'<div class="lg-h2">Budget lines</div><p class="lg-note" style="margin:0 0 8px">Open a line to see its charges and fix any on the spot: '
          'change the Line or Who and press Save. 🟣 Zuha&#39;s line, 🔵 Aneeq&#39;s, 🟡 shared.</p>')
@@ -270,6 +271,24 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
                 tx_editor(L, m, rows, key=f"oth-{m}-{name}", save_key=f"save-oth-{m}-{name}", compact=name not in ("Money between you", NOT_COUNTED))
             else:
                 html('<p class="lg-note" style="margin:4px 0">Nothing here this month.</p>')
+    with st.expander(f"**Possible duplicates**  ·  {len(dups)} pair{'s' if len(dups) != 1 else ''}"):
+        if dups:
+            html('<p class="lg-note" style="margin:0 0 8px">Each pair has the same account (last 4 digits), the same amount and dates '
+                 'within 3 days, and came from different sources (a PDF and the bank feed, or two different PDFs), so it&#39;s '
+                 'probably one charge counted twice. Leaving out the second copy sets it to 🚫 Don&#39;t count; you can undo that '
+                 'any time by giving it a Line again.</p>')
+            rows_html = "".join(
+                f'<tr><td class="num">{ui.e(k["date"])}<br><span class="lg-muted">{ui.e(x["date"])}</span></td>'
+                f'<td><b>{ui.e(k["desc"])}</b><span class="why">keep · {ui.e(k.get("account", ""))} · {"bank feed" if k.get("ext_id") else "PDF"}</span>'
+                f'<span style="display:block;margin-top:4px">{ui.e(x["desc"])}</span><span class="why">leave out · {ui.e(x.get("account", ""))} · {"bank feed" if x.get("ext_id") else "PDF"}</span></td>'
+                f'<td class="r num">{money(k["spend"], True)}</td></tr>' for k, x in dups)
+            html(f'<div class="lg-scroll"><table class="lg-table"><tbody>{rows_html}</tbody></table></div>')
+            if st.button(f"Leave out the {len(dups)} extra cop{'ies' if len(dups) != 1 else 'y'}", type="primary", key=f"dedupe-{m}"):
+                update_txns({x["id"]: {"cat_override": DONT_COUNT} for _, x in dups})
+                st.session_state["flash"] = f"Left out {len(dups)} duplicate charge{'s' if len(dups) != 1 else ''}. Each is now under Not spending as 🚫 Don't count."
+                st.rerun()
+        else:
+            html('<p class="lg-note" style="margin:4px 0">✓ No charge this month looks counted twice.</p>')
     with st.expander("**Search all charges this month**"):
         q = st.text_input("Merchant, line or account", key=f"srch-{m}").lower().strip()
         if q:
@@ -1007,6 +1026,7 @@ def page_statements(L: Ledger, d: dict, person: str):
          'Claude reads each one; you check the totals and pick whose account it is, then add it to the ledger. '
          'The original PDF is saved to the shared Drive folder.</p>')
     files = st.file_uploader("Bank or card statement PDFs", type=["pdf"], accept_multiple_files=True, key="uploader")
+    log = st.session_state.setdefault("upload-log", {})   # file name -> (status, message), kept for this visit
     saved = d.get("statements") or []
     by_hash = {s_.get("file_hash"): s_ for s_ in saved if s_.get("file_hash")}
     if files and st.button("Read statements", type="primary", disabled=not api_key):
@@ -1018,21 +1038,28 @@ def page_statements(L: Ledger, d: dict, person: str):
             h = hashlib.sha256(pdf).hexdigest()
             if h in by_hash:  # exact same file: don't send it to Claude again
                 s_ = by_hash[h]
-                st.info(f"{f.name} was already added on {str(s_.get('uploaded_at', ''))[:10]} by "
-                        f"{PEOPLE.get(s_.get('uploaded_by'), s_.get('uploaded_by', ''))} ({s_.get('account', '')}, "
-                        f"{s_.get('period_start', '')} to {s_.get('period_end', '')}), so it wasn't read again.")
+                log[f.name] = ("done", f"Already in the ledger: added on {str(s_.get('uploaded_at', ''))[:10]} by "
+                                       f"{PEOPLE.get(s_.get('uploaded_by'), s_.get('uploaded_by', ''))} ({s_.get('account', '')}, "
+                                       f"{s_.get('period_start', '')} to {s_.get('period_end', '')}). Nothing new to add.")
                 continue
             if h in pend_hashes:
-                st.info(f"{f.name} is already waiting below to be added.")
                 continue
             with st.spinner(f"Reading {f.name}… this usually takes under a minute"):
                 try:
                     pend[f.name] = {"pdf": pdf, "hash": h, "res": read_statement(pdf, L, api_key, model), "name": f.name}
                     pend_hashes.add(h)
+                    log[f.name] = ("wait", "Read, but NOT added yet. Check it below and press Add to ledger.")
                 except Exception as e:  # noqa: BLE001 — show the reason and keep going with the others
-                    st.error(f"{f.name} wasn't read, so nothing from it was added. " + reading_error(e))
+                    log[f.name] = ("fail", "Not added: it couldn't be read. " + reading_error(e))
     if not api_key:
         st.warning("Add an Anthropic API key under [anthropic] in the app's secrets to read statements.")
+    if log:
+        icon = {"done": "✅", "wait": "⏳", "fail": "❌"}
+        html('<div class="lg-card" style="margin:10px 0"><span class="lg-eyebrow">Upload results</span><ul class="lg-rules">'
+             + "".join(f'<li>{icon[stt]} <b>{ui.e(n)}</b>: {ui.e(msg)}</li>' for n, (stt, msg) in log.items()) + '</ul></div>')
+        if st.button("Clear this list", key="clear-log"):
+            st.session_state["upload-log"] = {}
+            st.rerun()
 
     for name, p in list(st.session_state.get("pending", {}).items()):
         res = p["res"]
@@ -1055,6 +1082,7 @@ def page_statements(L: Ledger, d: dict, person: str):
             if same_period:
                 st.warning(f"This looks like a statement already added on {str(same_period[0].get('uploaded_at', ''))[:10]} "
                            f"(same account and dates). Only charges not already in the ledger will be added.")
+            st.markdown(":orange[**Not added yet.** Nothing from this statement is in the ledger until you press Add to ledger.]")
             if not preview_new:
                 st.markdown(f":green[All {len(rows)} transactions are already in the ledger. Nothing new to add.]")
             elif preview_dup:
@@ -1081,11 +1109,14 @@ def page_statements(L: Ledger, d: dict, person: str):
                     store.save_config("rules", LL.rules)
                 st.session_state["pending"].pop(name, None)
                 bump()
-                st.session_state["st-flash"] = (f"Added {len(new)} transactions" + (f", skipped {dup} already in the ledger" if dup else "")
-                                                + f" from {meta['filename']}.")
+                log[name] = ("done", f"Added to the ledger: {res['account']}, {res.get('start') or '?'} to {res.get('end') or '?'}. "
+                                     f"{len(new)} new transaction{'s' if len(new) != 1 else ''} added"
+                                     + (f", {dup} skipped because they were already in the ledger (from the bank feed or another statement)" if dup else "")
+                                     + ". Saved under Saved statements below.")
                 st.rerun()
             if c2.button("Discard", key=f"drop-{name}"):
                 st.session_state["pending"].pop(name, None)
+                log[name] = ("fail", "Discarded: nothing from it was added.")
                 st.rerun()
 
     if st.session_state.get("st-flash"):
@@ -1095,8 +1126,9 @@ def page_statements(L: Ledger, d: dict, person: str):
         st.markdown("**Saved statements**")
         for s in sts:
             c1, c2 = st.columns([5, 1])
-            c1.markdown(f"{s.get('account','')} · {s.get('period_start','')} to {s.get('period_end','')} · "
-                        f"{s.get('n_added','?')} added · uploaded by {PEOPLE.get(s.get('uploaded_by'), s.get('uploaded_by',''))} "
+            c1.markdown(f"✅ {s.get('account','')} · {s.get('period_start','')} to {s.get('period_end','')} · "
+                        f"{s.get('n_added','?')} added" + (f", {s.get('n_skipped')} already in the ledger skipped" if str(s.get('n_skipped') or '0') not in ('0', '') else "")
+                        + f" · uploaded by {PEOPLE.get(s.get('uploaded_by'), s.get('uploaded_by',''))} "
                         f"on {str(s.get('uploaded_at',''))[:10]} · `{s.get('filename','')}`")
             key = f"pdf-{s['id']}"
             if c2.button("Get PDF", key=f"get-{s['id']}"):

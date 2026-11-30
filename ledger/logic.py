@@ -47,6 +47,13 @@ def norm_rules(r: dict | None) -> dict:
     return out
 
 
+def account_key(label: str) -> str:
+    """The same card or bank account can be named differently by a PDF and by the bank feed
+    ("Active Cash Visa Signature ••8449" vs "Wells Fargo Active Cash Visa Signature ••8449"): match on the last 4 digits."""
+    digits = re.sub(r"\D", "", str(label or ""))
+    return digits[-4:] if len(digits) >= 4 else str(label or "").strip().lower()
+
+
 def merchant_key(desc: str) -> str:
     d = str(desc or "").lower()
     k = d.split("*")[0]
@@ -519,7 +526,7 @@ class Ledger:
         from Aneeq = money coming INTO one of Zuha's accounts; from Zuha = money going OUT of one of her accounts.
         The same transfer on Aneeq's own account is ignored, so it's never counted twice, and a description
         match in the wrong direction (e.g. a payment that merely mentions Wells Fargo) doesn't count."""
-        if not t.get("spend") or t.get("not_between") or (t.get("income") and not t.get("synthetic")):
+        if not t.get("spend") or t.get("not_between") or t.get("cat_override") == DONT_COUNT or (t.get("income") and not t.get("synthetic")):
             return None  # "Zuha's income" (e.g. a tax refund he passed on) is hers: it doesn't pay down what Aneeq owes
         if t.get("expected"):
             return {"from": t["expected"], "match": "expected"}
@@ -977,6 +984,43 @@ class Ledger:
                 "back_to_zero": back_to_zero, "affordable": when, "path": path,
                 "pending": [r for r in rows if not r["closed"] and r["month"] in self.months()]}
 
+    def possible_duplicates(self, m: str | None = None, days: int = 3) -> list[tuple[dict, dict]]:
+        """Pairs of stored charges that look like the same charge counted twice: same account (by last 4 digits) and
+        amount, within a few days, and from different sources (a PDF and the bank feed, or two different PDFs).
+        Two identical charges from the same statement are real and never paired. The second of each pair is the copy
+        to leave out: the bank-feed copy when one came from a PDF, otherwise the later-added one."""
+        import datetime as _dt
+        day = lambda d: _dt.date.fromisoformat(str(d)[:10]).toordinal()
+        groups: dict[tuple, list[dict]] = {}
+        for t in self.txns:
+            if t.get("synthetic") or t.get("cat_override") == DONT_COUNT or abs(t.get("spend", 0)) < .005:
+                continue
+            groups.setdefault((account_key(t.get("account")), round(t["spend"], 2)), []).append(t)
+        pairs, used = [], set()
+        for ts in groups.values():
+            if len(ts) < 2:
+                continue
+            ts = sorted(ts, key=lambda t: t["date"])
+            for i, a in enumerate(ts):
+                if a["id"] in used:
+                    continue
+                for b in ts[i + 1:]:
+                    if b["id"] in used or day(b["date"]) - day(a["date"]) > days:
+                        continue
+                    if (a.get("statement_id") or "") == (b.get("statement_id") or "") and bool(a.get("ext_id")) == bool(b.get("ext_id")):
+                        continue  # same statement or same feed run: two real charges
+                    if a.get("ext_id") and b.get("ext_id"):
+                        continue  # the bank feed's own ids already keep its charges apart
+                    if not a.get("ext_id") and not b.get("ext_id") and a["date"] != b["date"]:
+                        continue  # two PDFs date a charge the same way
+                    keep, drop = (b, a) if a.get("ext_id") and not b.get("ext_id") else (a, b)
+                    pairs.append((keep, drop))
+                    used |= {a["id"], b["id"]}
+                    break
+        if m:
+            pairs = [(k, x) for k, x in pairs if self.month_of(x) == m or self.month_of(k) == m]
+        return pairs
+
     def add_parsed(self, rows: list[dict], statement_id: str, added_by: str, tolerance_days: int = 3) -> tuple[list[dict], int]:
         """Dedupe incoming rows (from a PDF statement or the bank feed) against what's stored.
         Same source: an exact match (bank-feed id, or same day/account/amount for statements).
@@ -1001,13 +1045,15 @@ class Ledger:
                     return False
                 if ext and t.get("ext_id"):
                     return t["ext_id"] == ext
-                if t["account"] != r["account"] or abs(t["spend"] - spend) >= 0.005:
+                if account_key(t["account"]) != account_key(r["account"]) or abs(t["spend"] - spend) >= 0.005:
                     return t["id"] == tid
                 if bool(ext) != bool(t.get("ext_id")):  # one from the feed, one from a statement
                     return pool_is_existing and abs(day(t["date"]) - rd) <= tolerance_days
                 return t["date"] == r["date"] or t["id"] == tid
 
-            twin = next((t for t in existing if same(t, True)), None) or next((t for t in new if same(t, False)), None)
+            # The closest-dated match wins, so a weekly charge of the same amount pairs with its own copy.
+            cands = [t for t in existing if same(t, True)] or [t for t in new if same(t, False)]
+            twin = min(cands, key=lambda t: abs(day(t["date"]) - rd)) if cands else None
             if twin:
                 used.add(twin["id"])
                 dup += 1

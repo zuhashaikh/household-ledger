@@ -812,7 +812,7 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
             + faster + plans)
 
 
-def review_box(groups: list[dict], needs_person: int, not_on_line: int) -> str:
+def review_box(groups: list[dict], needs_person: int, not_on_line: int, dups: int = 0) -> str:
     """A short to-do list for the month: lines that look wrong and charges that need a decision."""
     items = []
     for g in groups:
@@ -823,6 +823,9 @@ def review_box(groups: list[dict], needs_person: int, not_on_line: int) -> str:
                 items.append(f'<b>{e(ln["cat"])}</b>: {m(ln["spent"] - ln["budget"])} over budget.')
             elif ln.get("flag") == "nobudget":
                 items.append(f'<b>{e(ln["cat"])}</b>: {m(ln["spent"])} spent with no budget set (set one on Budget lines).')
+    if dups:
+        items.append(f'<b>{dups} charge{"s" if dups != 1 else ""} may be counted twice</b> (same account, amount and dates from two sources): '
+                     'see Other charges → Possible duplicates.')
     if needs_person:
         items.append(f'<b>{needs_person} charge{"s" if needs_person != 1 else ""}</b> need a person: see Other charges → Needs a person.')
     if not_on_line:
