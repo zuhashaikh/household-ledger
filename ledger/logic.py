@@ -7,6 +7,7 @@ Transaction dict fields (snake_case):
 """
 from __future__ import annotations
 
+import datetime
 import re
 from dataclasses import dataclass, field
 
@@ -209,6 +210,59 @@ class Ledger:
                             "payer": who, "person": who if x.get("counts_toward") == "self" else None, "mk": ""})
         return out
 
+    # ---------- money from Aneeq that is expected, or that never counts in Settle up ----------
+    def expected_transfers(self) -> list[dict]:
+        """Money one of you sends the other every month on a set day. Until the real transfer shows up in the bank
+        feed, the app counts it in Settle up anyway (it has often gone through but not appeared yet); once a real
+        transfer of the same amount from the same person appears near that day, the real one is used instead.
+        Default: Aneeq sends Zuha $1,200 for groceries on the 29th, from November 2026."""
+        r = self.rules.get("expected")
+        if r is None:
+            r = [{"from": "aneeq", "amount": 1200, "day": 29, "for_line": "Grocery", "start": "2026-11"}]
+        return [x for x in r if x and x.get("from") and float(x.get("amount") or 0)]
+
+    def not_settle_amounts(self) -> list[dict]:
+        """Transfers from Aneeq of these amounts never count in Settle up (within $1).
+        Default: the $1,310 he sends for taxes."""
+        r = self.rules.get("not_settle")
+        if r is None:
+            r = [{"from": "aneeq", "amount": 1310, "label": "taxes"}]
+        return [x for x in r if x and float(x.get("amount") or 0)]
+
+    def not_settle_rule(self, t: dict) -> dict | None:
+        if t.get("synthetic") or t.get("spend", 0) >= 0:
+            return None
+        for x in self.not_settle_amounts():
+            if abs(abs(t["spend"]) - float(x["amount"])) < 1:
+                return x
+        return None
+
+    def expected_txns(self, m: str, today: datetime.date | None = None) -> list[dict]:
+        today = today or datetime.date.today()
+        y, mo = (int(v) for v in m.split("-"))
+        nxt = datetime.date(y + mo // 12, mo % 12 + 1, 1)
+        last_day = (nxt - datetime.timedelta(days=1)).day
+        out = []
+        for x in self.expected_transfers():
+            if m < str(x.get("start") or "0000-00"):
+                continue
+            day = min(int(x.get("day") or last_day), last_day)
+            due = datetime.date(y, mo, day)
+            if due > today:
+                continue
+            amt = float(x["amount"])
+            lo, hi = (due - datetime.timedelta(days=20)).isoformat(), (nxt + datetime.timedelta(days=6)).isoformat()
+            arrived = any(lo <= str(t.get("date", "")) <= hi and abs(abs(t.get("spend", 0)) - amt) < 1 and t.get("spend", 0) < 0
+                          and (self.contrib_of(t) or {}).get("from") == x["from"] for t in self.txns)
+            if arrived:
+                continue
+            who = PEOPLE.get(x["from"], x["from"])
+            out.append({"id": f"exp:{m}:{x['from']}:{int(amt)}", "month": m, "date": due.isoformat(), "synthetic": True,
+                        "expected": x["from"], "desc": f"Expected: {who}'s ${amt:,.0f}" + (f" for {x['for_line']}" if x.get("for_line") else "")
+                        + " (not in the bank feed yet)", "spend": -amt, "category": "Transfer", "account": "Expected transfer",
+                        "payer": "zuha", "for_line": x.get("for_line"), "mk": ""})
+        return out
+
     def split_rules(self) -> list[dict]:
         """Charges that pay for more than one line. Default: Blackbend pays both girls' schools."""
         r = self.rules.get("split")
@@ -331,7 +385,7 @@ class Ledger:
             own = [t for t in self.parts() if self.month_of(t) == m]
         else:
             own = [t for t in self.txns if self.month_of(t) == m]
-        return own + (self.deduction_txns(m) if with_deductions and own else [])
+        return own + (self.deduction_txns(m) + self.expected_txns(m) if with_deductions and own else [])
 
     def plan_for(self, m: str) -> dict:
         return self.plan["byMonth"].get(m) or self.plan["budgets"]
@@ -430,6 +484,10 @@ class Ledger:
         match in the wrong direction (e.g. a payment that merely mentions Wells Fargo) doesn't count."""
         if not t.get("spend") or t.get("not_between"):
             return None
+        if t.get("expected"):
+            return {"from": t["expected"], "match": "expected"}
+        if self.not_settle_rule(t) and t.get("spend", 0) < 0:
+            return None
         if self.payer_of(t) == "aneeq":
             return None
         d = str(t.get("desc") or "").lower()
@@ -444,7 +502,9 @@ class Ledger:
 
     def transfers(self, m: str) -> list[dict]:
         """Every transaction counted as money between you in month m."""
-        return [{**t, "dir": self.contrib_of(t)["from"]} for t in self.month_txns(m, with_deductions=False) if self.contrib_of(t)]
+        txns = self.month_txns(m, with_deductions=False)
+        txns += self.expected_txns(m) if txns else []
+        return [{**t, "dir": self.contrib_of(t)["from"]} for t in txns if self.contrib_of(t)]
 
     # ---------- big expenses ----------
     def proj_by_id(self, pid: str | None) -> dict | None:
