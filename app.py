@@ -1103,6 +1103,12 @@ def rules_summary(L: Ledger) -> str:
     def q(x):
         return f'&ldquo;{e(str(x))}&rdquo;'
 
+    def plain(pat):
+        """A matching pattern as words: 'pypl\\s*paymthly|wayfair' -> 'pypl paymthly, or wayfair'."""
+        t = re.sub(r"\\s[*+]?|\\b|[\^$()\[\]?]", " ", str(pat))
+        t = re.sub(r"\s+", " ", t).strip()
+        return q(", ".join(x.strip() for x in t.split("|") if x.strip()).replace(", ", "”, “"))
+
     def more(items, n=6):
         return items[:n] + ([f'…and {len(items) - n} more, listed below'] if len(items) > n else [])
 
@@ -1125,11 +1131,11 @@ def rules_summary(L: Ledger) -> str:
     line = ['A charge goes to the first of these that applies: a line you picked for that one charge, a payee rule, '
             'a remembered merchant, a store rule, a merchant rule, then the bank&#39;s own category.']
     line += [f'Anything paid to {q(x["match"])} always goes to <b>{e(x["line"])}</b>.' for x in L.payee_rules()]
-    line += [f'{e(x.get("label") or x["match"])} payments are split between {", ".join("<b>" + e(c) + "</b>" for c in x["lines"])} '
+    line += [f'{e(re.sub(r"(?i)\s*payments?$", "", x.get("label") or x["match"]))} payments are split between {", ".join("<b>" + e(c) + "</b>" for c in x["lines"])} '
              '(a payment equal to one line&#39;s budget goes to that line alone).' for x in L.split_rules()]
     line += more([f'{e(r.get("label") or r["match"])} goes to <b>{e(r["cat"])}</b>' + (f' (except {e(r.get("notLabel") or r["not"])})' if r.get("not") else "") + '.'
                   for r in rules.get("patcat") or [] if r.get("match") and r.get("cat")])
-    line += [f'Descriptions matching {q(x["match"])} always count toward the big expense <b>★ {e(pnames.get(x["project"], ""))}</b>.' for x in L.proj_rules()]
+    line += [f'Charges with {plain(x["match"])} in the description always count toward the big expense <b>★ {e(pnames.get(x["project"], ""))}</b>.' for x in L.proj_rules()]
     nlearn = len(rules.get("learn") or {})
     if nlearn:
         line.append(f'{nlearn} merchant{"s are" if nlearn != 1 else " is"} remembered from changes you made on This month (listed below).')
@@ -1139,7 +1145,7 @@ def rules_summary(L: Ledger) -> str:
     owners = {}
     for c, p in sorted((rules.get("category") or {}).items()):
         owners.setdefault(p, []).append(c)
-    who += [f'{e(PEOPLE.get(p, p))}&#39;s lines: {e(", ".join(cs))}.' for p, cs in owners.items()]
+    who += [(f'{e(PEOPLE.get(p, p))}&#39;s lines: ' if p != "shared" else 'Shared lines: ') + f'{e(", ".join(cs))}.' for p, cs in owners.items()]
     who.append('Extras lines are shared 50:50. A charge&#39;s person comes from: a choice for that one charge, a remembered merchant, '
                'a merchant rule, an account rule, then the line&#39;s owner.')
     groups.append(("Whose budget a charge counts toward", who))
