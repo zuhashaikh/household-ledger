@@ -449,7 +449,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         who, why = L.resolve(t)
         if cb:
             to = "Zuha" if cb["from"] == "aneeq" else "Aneeq"
-            status = f"Money {PEOPLE[cb['from']]} sent {to}" + (f" for {pj['name']}" if pj else f" for {t['for_line']}" if t.get("for_line") else "") + " · counted in Settle up"
+            status = f"Money {PEOPLE[cb['from']]} sent {to}" + (f" for {pj['name']}" if pj else f" for {t['for_line']}" if t.get("for_line") else "") + " · counted in Settle up" + (" · Zuha's income" if t.get("income") else "")
         elif pj:
             status = f"Big expense: {pj['name']}"
         elif sp:
@@ -496,7 +496,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
                             "Amount": t["spend"], "Line": line_val,
                             "Who": (WHO_NAME.get(who, UNSET) if who else UNSET) if not (pj or cb or ex) else NO_ITEM,
                             "Item": t.get("proj_item") or NO_ITEM, "Only this charge": False,
-                            "Not between us": bool(t.get("not_between")), "Why": status, "Note": "; ".join(note)}})
+                            "Not between us": bool(t.get("not_between")), "Zuha's income": bool(t.get("income")), "Why": status, "Note": "; ".join(note)}})
     return out
 
 
@@ -546,6 +546,7 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
         "Who": st.column_config.SelectboxColumn(options=[UNSET] + WHO_OPTS[1:] + [NO_ITEM], help="Whose budget this counts toward"),
         "Item": st.column_config.SelectboxColumn(options=[NO_ITEM] + items, help="Big-expense item"),
         "Only this charge": st.column_config.CheckboxColumn(help="Tick to change just this charge. Otherwise the choice is remembered for the merchant from now on."),
+        "Zuha's income": st.column_config.CheckboxColumn(help="Tick for money from Aneeq that is really Zuha's income, like a tax refund he passed on. It still pays what he owes in Settle up, but it isn't counted as him carrying household spending."),
         "Not between us": st.column_config.CheckboxColumn(help="Tick if this was matched as money between you but isn't (e.g. a payment that just mentions Wells Fargo)."),
         "Why": st.column_config.TextColumn(disabled=True, width="large", help="Why this charge is here and who it counts toward"),
         "Note": st.column_config.TextColumn(disabled=True, width="large", help="Anything unusual about this charge")}
@@ -606,6 +607,8 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
                 else:
                     learn.setdefault(key, {})["who"] = who if who else DROP
                     ch["person"] = None
+            if bool(new.get("Zuha's income")) != bool(old.get("Zuha's income")):
+                ch["income"] = "1" if new.get("Zuha's income") else None
             if bool(new.get("Not between us")) != bool(old.get("Not between us")):
                 ch["not_between"] = "1" if new.get("Not between us") else None
             if (new["Item"] or NO_ITEM) != (old["Item"] or NO_ITEM):

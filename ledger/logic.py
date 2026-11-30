@@ -548,7 +548,7 @@ class Ledger:
         tot = dict(zuha=0.0, aneeq=0.0, shared=0.0, none=0.0, all=0.0)
         paid = dict(zuha=0.0, aneeq=0.0, shared=0.0, unset=0.0)
         settle = dict(net=0.0, skipped=0.0, aneeq_to_zuha=0.0, zuha_to_aneeq=0.0, big=0.0, aneeq_for_big=0.0,
-                      by={"Home Budget": 0.0, "Extras I": 0.0, DEFAULT_SECTION: 0.0, "other": 0.0}, x2_total=0.0, x2_aneeq=0.0)
+                      by={"Home Budget": 0.0, "Extras I": 0.0, DEFAULT_SECTION: 0.0, "other": 0.0}, x2_total=0.0, x2_aneeq=0.0, income_to_zuha=0.0)
         unassigned = 0
 
         def new_row(c):
@@ -563,6 +563,8 @@ class Ledger:
                 if cb.get("from") == "aneeq":
                     settle["aneeq_to_zuha"] += amt
                     settle["net"] -= amt
+                    if t.get("income"):  # e.g. a tax refund he passed on: pays his dues, but it's Zuha's income
+                        settle["income_to_zuha"] += amt
                     if self.proj_of(t):
                         settle["aneeq_for_big"] += amt
                 else:

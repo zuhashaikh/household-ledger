@@ -139,7 +139,9 @@ def summary(L: Ledger, mo: str) -> str:
         pay[t["payer"]] = pay.get(t["payer"], 0) + t["spend"]
 
     st_ = res["settle"]
-    sent = {"zuha": st_["zuha_to_aneeq"], "aneeq": st_["aneeq_to_zuha"]}   # money each sent the other this month
+    income = st_.get("income_to_zuha", 0.0)   # money from Aneeq marked as Zuha's income (e.g. a tax refund)
+    # money each sent the other this month; income passed on doesn't count as Aneeq carrying household spending
+    sent = {"zuha": st_["zuha_to_aneeq"], "aneeq": st_["aneeq_to_zuha"] - income}
     joint = res["paid"].get("shared", 0.0) / 2
     paid = {w: res["paid"][w] + joint for w in ("zuha", "aneeq")}
     carried = {"zuha": paid["zuha"] - sent["aneeq"] + sent["zuha"], "aneeq": paid["aneeq"] - sent["zuha"] + sent["aneeq"]}
@@ -151,6 +153,8 @@ def summary(L: Ledger, mo: str) -> str:
             bits.append(f'+ {m(sent[who])} sent to {PEOPLE[other[who]]}')
         if sent[other[who]] >= .5:
             bits.append(f'− {m(sent[other[who]])} from {PEOPLE[other[who]]}')
+        if who == "zuha" and income >= .5:
+            bits.append(f'(plus {m(income)} of her income passed on by Aneeq, not counted here)')
         return (f'<div><span class="lg-eyebrow"><span class="dot d-{who}"></span>{name} carried</span>'
                 f'<span class="big num">{m(carried[who])}</span><span class="lg-muted num" style="font-size:13px">{" ".join(bits)}</span></div>')
     hh = sum(res["paid"].values())
@@ -464,7 +468,7 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
     tx = L.transfers(r["month"])
     DIR_LABEL = {"aneeq": '<span class="dot d-aneeq"></span>Aneeq to Zuha', "zuha": '<span class="dot d-zuha"></span>Zuha to Aneeq'}
     tx_rows = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(t["date"])}</td><td><b>{e(t["desc"])}</b><span class="why">{e(t.get("account", ""))}</span></td>'
-                      f'<td>{DIR_LABEL[t["dir"]]}</td>'
+                      f'<td>{DIR_LABEL[t["dir"]]}{" · Zuha&#39;s income" if t.get("income") else ""}</td>'
                       f'<td class="r num">{m(abs(t["spend"]), True)}</td></tr>' for t in sorted(tx, key=lambda t: t["date"]))
     tx_html = (f'<div class="lg-eyebrow" style="margin:14px 0 6px">Money counted between you in {e(month_label(r["month"]))}</div>'
                f'<div class="lg-scroll"><table class="lg-table"><tbody>{tx_rows}</tbody></table></div>'
