@@ -8,6 +8,7 @@ Transaction dict fields (snake_case):
 from __future__ import annotations
 
 import datetime
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -303,7 +304,11 @@ class Ledger:
     def split_parts(self, t: dict) -> list[dict] | None:
         """If a split rule applies, the charge's parts, one per line. A charge equal to one line's budget (within $5)
         goes to that line alone; otherwise it's divided in proportion to the lines' budgets that month.
-        A line chosen by hand for the charge, or remembered for the merchant, wins over the split."""
+        A line chosen by hand for the charge, or remembered for the merchant, wins over the split.
+        A split set by hand on the charge (its "parts") wins over everything."""
+        hand = self.hand_parts(t)
+        if hand:
+            return hand
         if t.get("synthetic") or t.get("cat_override") or t.get("project") or self.learned(t).get("line") or self.learned(t).get("project"):
             return None
         d = str(t.get("desc") or "").lower()
@@ -335,6 +340,59 @@ class Ledger:
                               "split_note": x.get("label") or "split"})
             return parts
         return None
+
+    @staticmethod
+    def hand_split(t: dict) -> list[dict]:
+        """The split set by hand on one charge: [{"amt": 2000, "line": "..."} or {"amt": 1000, "project": "<id>"}, ...]."""
+        raw = t.get("parts")
+        if not raw:
+            return []
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                return []
+        out = []
+        for x in raw if isinstance(raw, list) else []:
+            try:
+                a = round(float(x.get("amt") or 0), 2)
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if abs(a) >= .005 and (x.get("line") or x.get("project")):
+                out.append({"amt": a, "line": x.get("line"), "project": x.get("project")})
+        return out
+
+    def hand_parts(self, t: dict) -> list[dict] | None:
+        """A charge split by hand: one part per amount, each on its line or big expense. Anything not split
+        stays on the charge as it was (its own line or big expense)."""
+        if t.get("synthetic") or t.get("cat_override") == DONT_COUNT:
+            return None
+        spec = self.hand_split(t)
+        if not spec:
+            return None
+        amt = float(t["spend"])
+        sign = -1.0 if amt < 0 else 1.0
+        parts, left = [], amt
+        base = {k: v for k, v in t.items() if k not in ("parts", "cat_override", "project", "proj_item", "for_line")}
+        for i, x in enumerate(spec):
+            a = round(sign * abs(x["amt"]), 2)
+            left = round(left - a, 2)
+            p = {**base, "id": f"{t['id']}#{i}", "split_of": t["id"], "spend": a, "split_note": "split by hand"}
+            if x.get("project") and self.proj_by_id(x["project"]):
+                p["project"] = x["project"]
+            else:
+                p["cat_override"] = x.get("line") or "Uncategorized"
+                p["project"] = "none"
+            parts.append(p)
+        if abs(left) >= .005:
+            rest = {k: v for k, v in t.items() if k != "parts"}
+            parts.append({**rest, "id": f"{t['id']}#{len(spec)}", "split_of": t["id"], "spend": left, "split_note": "not split"})
+        return parts
+
+    def part_label(self, p: dict) -> str:
+        """Where one part of a split charge goes, for showing it."""
+        pj = self.proj_of(p)
+        return ("★ " + pj["name"]) if pj else str(p.get("cat_override") or self.cat_of(p))
 
     def catchup_lines(self) -> list[str]:
         """Lines paid as a monthly fee, where a payment first covers its own month, then any earlier month still
@@ -615,7 +673,7 @@ class Ledger:
             z_pct = min(1.0, max(0.0, float(p.get("zuha_pct") or 50) / 100))
         else:
             z_pct = {"zuha": 1.0, "aneeq": 0.0, "plan": plan_pct}.get(sp, 0.5)  # default: 50:50
-        txns = sorted([t for t in self.txns if (self.proj_of(t) or {}).get("id") == p["id"] and not self.contrib_of(t)], key=lambda t: t["date"])
+        txns = sorted([t for t in self.parts() if (self.proj_of(t) or {}).get("id") == p["id"] and not self.contrib_of(t)], key=lambda t: t["date"])
         spent = sum(t["spend"] for t in txns)
         names = {i["name"] for i in p.get("items") or []}
         by_item: dict[str, float] = {}
@@ -871,7 +929,7 @@ class Ledger:
             share += (1 - zp) * t["spend"]
             pay = self.payer_of(t)
             direct += t["spend"] if pay == "aneeq" else t["spend"] / 2 if pay == "shared" else 0.0
-        sent = sum(abs(t["spend"]) for t in self.txns
+        sent = sum(abs(t["spend"]) for t in self.parts()
                    if (self.proj_of(t) or {}).get("id") == p["id"] and (self.contrib_of(t) or {}).get("from") == "aneeq")
         return {"share": share, "direct": direct, "sent": sent, "left": share - direct - sent}
 

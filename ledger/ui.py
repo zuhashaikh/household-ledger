@@ -842,7 +842,7 @@ def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
                 add(who, c, amt, expected, 0)
     # "Other": one item per payee, named by what it was; the same payee's charges are summed.
     for t in L.month_txns(mo, with_deductions=False, split=False):
-        if t.get("spend", 0) <= 0 or L.contrib_of(t) or L.proj_of(t) or L.cat_of(t) not in GENERIC:
+        if t.get("spend", 0) <= 0 or L.contrib_of(t) or L.proj_of(t) or L.hand_split(t) or L.cat_of(t) not in GENERIC:
             continue
         who = L.resolve(t)[0] or L.payer_of(t)
         shares = {"zuha": 1.0} if who == "zuha" else {"aneeq": 1.0} if who == "aneeq" else {"zuha": .5, "aneeq": .5} if who == "shared" else {}
@@ -852,7 +852,7 @@ def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
         tot = {"zuha": 0.0, "aneeq": 0.0}
         for t in L.month_txns(mo, with_deductions=False):
             if (L.proj_of(t) or {}).get("id") == p.get("id"):
-                z = L.tx_z_share(t, p)
+                z = L.tx_z_share(t, p) * t["spend"]  # Zuha's dollars of this charge, not her fraction
                 tot["zuha"] += z
                 tot["aneeq"] += t["spend"] - z
         for who in ("zuha", "aneeq"):

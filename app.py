@@ -226,7 +226,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     html(ui.budget_cards(L, m))
     groups = ui.line_groups(L, m)
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
-    needs = sum(1 for r in recs_all if not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"]) and not r["flags"]["nib"])
+    needs = sum(1 for r in recs_all if not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"]) and not r["flags"]["nib"])
     nib = sum(1 for r in recs_all if r["flags"]["nib"])
     dups = L.possible_duplicates(m)
     html(ui.review_box(groups, needs, nib, len(dups)))
@@ -261,8 +261,8 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     recs = recs_all
     NOT_COUNTED = "Not spending (card payments, transfers, income, 🚫)"
     buckets = [("Not on a budget line", lambda r: r["flags"]["nib"]),
-               ("Needs a person", lambda r: not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"]) and not r["flags"]["nib"]),
-               ("Big expenses", lambda r: r["flags"]["pj"] and not r["flags"]["cb"]),
+               ("Needs a person", lambda r: not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"]) and not r["flags"]["nib"]),
+               ("Big expenses", lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not r["flags"]["cb"]),
                ("Money between you", lambda r: r["flags"]["cb"]),  # rows marked Not between us / Zuha's income drop out (they land under Not spending or their line)
                (NOT_COUNTED, lambda r: r["flags"]["ex"])]
     for name, test in buckets:
@@ -296,6 +296,8 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
                 st.rerun()
         else:
             html('<p class="lg-note" style="margin:4px 0">✓ No charge this month looks counted twice.</p>')
+    with st.expander("**Split a charge** (one payment that covers several lines or big expenses)"):
+        split_panel(L, m)
     with st.expander("**Search all charges this month**"):
         q = st.text_input("Merchant, line or account", key=f"srch-{m}").lower().strip()
         if q:
@@ -491,8 +493,10 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
             status = f"Money {PEOPLE[cb['from']]} sent {to}" + (f" for {pj['name']}" if pj else f" for {t['for_line']}" if t.get("for_line") else "") + " · counted in Settle up" + (" · Zuha's income" if t.get("income") else "")
         elif pj:
             status = f"Big expense: {pj['name']}"
+        elif sp and L.hand_split(t):
+            status = "Split by hand: " + " · ".join(f"{L.part_label(x)} {ui.m(x['spend'], True)}" for x in sp) + " (change it under Split a charge, or set a Line to undo)"
         elif sp:
-            status = "Split: " + " · ".join(f"{x['cat_override']} {ui.m(x['spend'], True)}" for x in sp) + " (set a Line to override)"
+            status = "Split: " + " · ".join(f"{L.part_label(x)} {ui.m(x['spend'], True)}" for x in sp) + " (set a Line to override)"
         elif ex and L.not_settle_rule(t) and not t.get("cat_override"):
             x = L.not_settle_rule(t)
             status = f"Not counted in Settle up: {ui.m(x['amount'])} from Aneeq" + (f" for {x['label']}" if x.get("label") else "")
@@ -520,7 +524,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         # Note: only what's unusual about a charge, for the lists inside each budget line
         note = []
         if sp:
-            note.append("Split: " + ", ".join(f"{x['cat_override']} {ui.m(x['spend'])}" for x in sp))
+            note.append(("Split by hand: " if L.hand_split(t) else "Split: ") + ", ".join(f"{L.part_label(x)} {ui.m(x['spend'])}" for x in sp))
         if spread:
             note.append("Covers " + ", ".join(f"{month_label(mo).split()[0]} {ui.m(a)}" for mo, a in spread))
         if orig:
@@ -536,7 +540,8 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         line_val = proj_label.get(pj["id"]) if pj else ((t.get("for_line") or NO_LINE) if cb else (NO_LINE if sp else c))
         if t.get("cat_override") == DONT_COUNT:
             line_val, status = "🚫 " + DONT_COUNT, "Not counted (you chose this) · set a Line to count it again"
-        out.append({"id": t["id"], "t": t, "c": c, "flags": {"cb": bool(cb), "pj": bool(pj), "ex": ex, "sp": bool(sp), "who": who,
+        hp = bool(sp) and any(L.proj_of(x) for x in sp)
+        out.append({"id": t["id"], "t": t, "c": c, "flags": {"cb": bool(cb), "pj": bool(pj), "ex": ex, "sp": bool(sp), "hp": hp, "who": who,
                                                               "nib": not (ex or cb or pj or sp) and c not in budget_set},
                     "rec": {"Date": t["date"], "Merchant": t["desc"], "Paid from": PAID_NAME.get(L.payer_of(t) or "", "⚪ not set"),
                             "Amount": t["spend"], "Line": line_val,
@@ -618,6 +623,8 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
             cb = L.contrib_of(t)
             key = learn_key(t["desc"])
             once = new.get("Apply to") == APPLY_ONE
+            if new["Line"] != old["Line"] and t.get("parts"):
+                ch["parts"] = None  # a Line chosen for the whole charge replaces its hand split
             if new["Line"] != old["Line"] and new["Line"] == "🚫 " + DONT_COUNT:
                 ch["cat_override"] = DONT_COUNT   # always just this charge
                 ch["project"] = "none" if L.proj_of({**t, "project": None}) else None
@@ -675,6 +682,48 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
                                          "they apply to future statements too."
                                          if learn else f"Saved {len(changes)} change{'s' if len(changes) != 1 else ''} to just those charges.")
             st.rerun()
+
+
+def split_panel(L: Ledger, m: str):
+    """Split one charge by hand: each amount goes to a budget line or a ★ big expense."""
+    html('<p class="lg-note" style="margin:0 0 8px">Pick the charge, then say where each part of it goes: a budget line, or a '
+         '★ big expense (even one planned for later). Anything you don&#39;t split stays where the charge was.</p>')
+    cands = sorted([t for t in L.month_txns(m, with_deductions=False, split=False)
+                    if not t.get("synthetic") and abs(t.get("spend", 0)) >= 1 and t.get("cat_override") != DONT_COUNT],
+                   key=lambda t: (-abs(t["spend"]), t["date"]))
+    if not cands:
+        html('<p class="lg-note">No charges this month.</p>')
+        return
+    label = lambda t: f"{t['date']} · {t['desc'][:60]} · {money(t['spend'], True)}" + (" · split" if L.hand_split(t) else "")
+    pick = st.selectbox("Charge", range(len(cands)), format_func=lambda i: label(cands[i]), key=f"split-pick-{m}")
+    t = cands[pick]
+    proj_label = {p["id"]: "★ " + p["name"] for p in L.projects}
+    label_proj = {v: k for k, v in proj_label.items()}
+    opts = L.all_categories(m) + list(proj_label.values())
+    cur = L.hand_split(t)
+    df = pd.DataFrame([{"Amount": abs(x["amt"]), "Goes to": proj_label.get(x.get("project")) or x.get("line")} for x in cur]
+                      or [{"Amount": None, "Goes to": None}], columns=["Amount", "Goes to"])
+    ed = st.data_editor(df, hide_index=True, width="stretch", num_rows="dynamic", key=ek(f"split-ed-{t['id']}"),
+                        column_config={"Amount": st.column_config.NumberColumn(format="dollar", min_value=0.0),
+                                       "Goes to": st.column_config.SelectboxColumn(options=opts, help="Budget line or ★ big expense")})
+    rows = [(float(r["Amount"]), r["Goes to"]) for _, r in ed.iterrows()
+            if r.get("Goes to") and pd.notna(r.get("Amount")) and float(r["Amount"]) > 0]
+    total, left = abs(t["spend"]), abs(t["spend"]) - sum(a for a, _ in rows)
+    if left < -.005:
+        st.error(f"The parts add up to {money(total - left, True)}, more than the charge's {money(total, True)}.")
+    else:
+        st.caption(f"Charge {money(total, True)} · split {money(total - left, True)}"
+                   + (f" · {money(left, True)} stays where it was" if left >= .005 else " · all of it"))
+    c1, c2 = st.columns(2)
+    if c1.button("Save split", type="primary", key=f"split-save-{t['id']}", disabled=left < -.005 or not rows):
+        spec = [{"amt": round(a, 2), **({"project": label_proj[g]} if g in label_proj else {"line": g})} for a, g in rows]
+        update_txns({t["id"]: {"parts": json.dumps(spec)}})
+        st.session_state["flash"] = f"Split saved: {t['desc'][:40]} · " + ", ".join(f"{g} {money(a)}" for a, g in rows) + "."
+        st.rerun()
+    if cur and c2.button("Undo split", key=f"split-undo-{t['id']}"):
+        update_txns({t["id"]: {"parts": None}})
+        st.session_state["flash"] = f"Split removed: {t['desc'][:40]} counts as one charge again."
+        st.rerun()
 
 
 def page_unbudgeted(L: Ledger, m: str | None):
