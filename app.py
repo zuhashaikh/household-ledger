@@ -28,8 +28,8 @@ st.set_page_config(page_title=APP_TITLE, page_icon="💳", layout="wide", initia
 # Who may sign in. [people] in the secrets overrides this.
 DEFAULT_PEOPLE = {"zuha": "zuha.m.shaikh@gmail.com", "aneeq": "aneeqc@gmail.com"}
 
-PAGES = ["This month", "Big-ticket fund", "Settle up", "Manage"]
-MAIN = PAGES[:3]
+PAGES = ["This month", "Big-ticket fund", "Settle up", "Income", "Manage"]
+MAIN = PAGES[:4]
 MANAGE = ["Budget lines", "Rules", "Bank sync"]
 # The three colours used everywhere: purple = Zuha, blue = Aneeq, gold = Shared.
 WHO_NAME = {"zuha": "🟣 Zuha", "aneeq": "🔵 Aneeq", "shared": "🟡 Shared"}
@@ -234,15 +234,20 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     """This month: totals and the month at a glance, what needs a look, budget lines with spending, then one list of charges."""
     html(f'<div class="lg-month">{ui.e(month_label(m))}</div>')
     html(ui.summary(L, m))
+    html(ui.income_strip(L, m))
     html(ui.big_lifts(L, m, compact=True))
     html(ui.budget_cards(L, m))
     groups = ui.line_groups(L, m)
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
     attention = lambda r: r["flags"]["nib"] or not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"])
-    off = [r for r in recs_all if attention(r) and not (r["flags"]["cb"] or L.is_loan(r["t"]))]   # spending not on any budget line; it counts toward whoever's account paid
+    cpu = [r for r in recs_all if r["flags"]["cpu"]]
+    off = [r for r in recs_all if attention(r) and not (r["flags"]["cb"] or L.is_loan(r["t"]) or r["flags"]["cpu"])]   # spending not on any budget line; it counts toward whoever's account paid
     off_by = {w: sum(r["t"]["spend"] for r in off if (r["flags"]["who"] or L.payer_of(r["t"])) == w) for w in ("zuha", "aneeq", "shared")}
     dups = L.possible_duplicates(m)
-    html(ui.review_box(groups, len(off), sum(r["t"]["spend"] for r in off), off_by, len(dups)))
+    extra = [f'<b>{ui.m(sum(r["t"]["spend"] for r in cpu))} paid to {"a card" if len(cpu) == 1 else str(len(cpu)) + " cards"} with no '
+             'statements in the ledger</b>, so those purchases aren&#39;t counted. Add the card&#39;s statements, or count the payment: '
+             'see Charges → Outside the budget.'] if cpu else []
+    html(ui.review_box(groups, len(off), sum(r["t"]["spend"] for r in off), off_by, len(dups), extra))
     close_month_toggle(L, m, f"close-ov-{m}")
     if st.session_state.get("flash"):
         st.success(st.session_state.pop("flash"))
@@ -287,9 +292,9 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     # ---- Charges: one list, one home per charge
     html('<div class="lg-h2">Charges</div>')
     on_settle = lambda r: r["flags"]["cb"] or L.is_loan(r["t"]) or r["t"].get("between") or r["t"].get("income")
-    FILTERS = {"Outside the budget": lambda r: attention(r) and not on_settle(r), "All": lambda r: not on_settle(r),
+    FILTERS = {"Outside the budget": lambda r: (attention(r) or r["flags"]["cpu"]) and not on_settle(r), "All": lambda r: not on_settle(r),
                "Big expenses": lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not on_settle(r),
-               "Not counted": lambda r: r["flags"]["ex"] and not on_settle(r)}
+               "Not counted": lambda r: r["flags"]["ex"] and not on_settle(r) and not r["flags"]["cpu"]}
     n_between = len(L.between_rows(m))
     counts = {k: sum(1 for r in recs_all if f(r)) for k, f in FILTERS.items()}
     if sel_line:
@@ -539,7 +544,11 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         sp = L.split_parts(t)
         ex = L.is_excluded(c) and not cb and not pj
         who, why = L.resolve(t)
-        if cb:
+        cpu = L.card_payment_unmatched(t)
+        if cpu:
+            status = ("Card payment, but no card in the ledger shows it arriving, so the card's purchases aren't counted anywhere. "
+                      "Add that card's statements, or set a Line to count the payment as spending (🚫 Don't count to dismiss).")
+        elif cb:
             to = "Zuha" if cb["from"] == "aneeq" else "Aneeq"
             status = f"Money {PEOPLE[cb['from']]} sent {to}" + (f" for {pj['name']}" if pj else f" for {t['for_line']}" if t.get("for_line") else "") + " · counted in Settle up" + (" · Zuha's income" if t.get("income") else "")
         elif pj:
@@ -564,6 +573,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
             d = t.get("desc") or ""
             status = ("Not spending: money between you, already counted from Zuha's side" if L.payer_of(t) == "aneeq" and L.never_spending(t) == "Transfer" and ("zuha" in d.lower() or "shaikh" in d.lower())
                       else "Not spending: paying off a card (its charges are already counted)" if L.never_spending(t) == "Credit Card Payment"
+                      else "Income: counted on the Income tab, not as spending" if L.never_spending(t) == "Income"
                       else "Not spending: moving money between your own accounts")
         elif ex:
             status = "Not spending"
@@ -597,7 +607,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         if t.get("cat_override") == DONT_COUNT:
             line_val, status = "🚫 " + DONT_COUNT, "Not counted (you chose this) · set a Line to count it again"
         hp = bool(sp) and any(L.proj_of(x) for x in sp)
-        out.append({"id": t["id"], "t": t, "c": c, "flags": {"cb": bool(cb), "pj": bool(pj), "ex": ex, "sp": bool(sp), "hp": hp, "who": who,
+        out.append({"id": t["id"], "t": t, "c": c, "flags": {"cpu": cpu, "cb": bool(cb), "pj": bool(pj), "ex": ex, "sp": bool(sp), "hp": hp, "who": who,
                                                               "nib": not (ex or cb or pj or sp) and c not in budget_set},
                     "rec": {"Date": t["date"], "Merchant": t["desc"], "Paid from": PAID_NAME.get(L.payer_of(t) or "", "⚪ not set"),
                             "Amount": t["spend"], "Line": line_val,
@@ -965,6 +975,56 @@ def page_settle(L: Ledger, m: str | None = None):
         st.success(st.session_state.pop("loan-flash"))
     between_tools(L, m or (L.months()[-1] if L.months() else None))
     html(rest)
+
+
+def page_income(L: Ledger, m: str | None):
+    """Household income: month by month against spending, and this month's deposits to correct."""
+    if not m:
+        st.info("Add a statement or sync your banks to get started.")
+        return
+    rows = []
+    for mo in reversed(L.months()):
+        inc = L.income(mo)
+        ok = inc["found"]
+        mm = lambda x: ("−" if x < 0 else "") + ui.m(abs(x), True) if ok else "–"
+        rows.append({"Month": month_label(mo), "Zuha": mm(inc["by"]["zuha"]), "Aneeq": mm(inc["by"]["aneeq"]),
+                     "Income": mm(inc["total"]), "Spent": ui.m(inc["spent"], True), "Left": mm(inc["left"]),
+                     "Kept": f'{inc["left"] / inc["total"] * 100:.0f}%' if ok and inc["total"] >= 1 else "–",
+                     "Note": "" if ok else "No paycheck found: open the month and tick it under Income"})
+    html('<div class="lg-h2" style="margin-top:4px">Income and spending, month by month</div>'
+         '<p class="lg-note" style="margin:0 0 8px">Income is take-home pay as it lands in your accounts, plus what&#39;s taken from pay '
+         'before it arrives (it&#39;s counted as spending, so it&#39;s added back here). Left = income − household spending. '
+         'Money between you, loans, card payments and refunds are never income.</p>')
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+                 column_config={"Kept": st.column_config.TextColumn(help="Share of income left after spending")})
+    inc = L.income(m)
+    html(f'<div class="lg-h2">Income in {ui.e(month_label(m))}</div><p class="lg-note" style="margin:0 0 8px">Everything that came in '
+         'this month from outside the two of you. Tick <b>Income</b> for what counts (pay, a tax refund, interest) and untick anything '
+         'that isn&#39;t, then Save. Your choice is kept for that deposit.</p>')
+    deposits = [r["t"] for r in inc["rows"] if r["kind"] == "deposit"] + L.deposit_candidates(m)
+    if deposits:
+        deposits.sort(key=lambda t: (t["date"], t["id"]), reverse=True)
+        df = pd.DataFrame([{"Date": t["date"], "From": t["desc"], "Into": t.get("account", ""),
+                            "Whose": PEOPLE.get(L.payer_of(t) or "", "Not set"), "Amount": -t["spend"],
+                            "Income": bool(L.income_of(t))} for t in deposits])
+        ed = st.data_editor(df, hide_index=True, width="stretch", key=ek(f"income-{m}"), disabled=["Date", "From", "Into", "Whose", "Amount"],
+                            column_config={"Amount": st.column_config.NumberColumn(format="dollar"),
+                                           "Income": st.column_config.CheckboxColumn(help="Counts as household income")})
+        if st.button("Save", type="primary", key=f"income-save-{m}"):
+            changes = {t["id"]: {"is_income": "1" if bool(ed.iloc[i]["Income"]) else "0"}
+                       for i, t in enumerate(deposits) if bool(ed.iloc[i]["Income"]) != bool(df.iloc[i]["Income"])}
+            if changes:
+                update_txns(changes)
+                st.session_state["inc-flash"] = f"Saved {len(changes)} change{'s' if len(changes) != 1 else ''}."
+                st.rerun()
+    else:
+        html('<p class="lg-note">Nothing came in from outside the two of you this month yet.</p>')
+    if st.session_state.get("inc-flash"):
+        st.success(st.session_state.pop("inc-flash"))
+    pay = [r for r in inc["rows"] if r["kind"] == "from pay"]
+    if pay:
+        html('<p class="lg-note">Also counted as income, because it&#39;s taken from pay before it arrives: '
+             + " · ".join(f'{ui.e(r["t"]["desc"])} {ui.m(r["amount"])}' for r in pay) + '. Change this under Rules → Taken from pay.</p>')
 
 
 KIND_LABEL = {"dues": "Monthly dues", "loan": "Loan", "income": "Zuha's income", "not": "Not between us"}
@@ -1684,6 +1744,8 @@ def main():
         page_fund(L, m)
     elif page == "Settle up":
         page_settle(L, m)
+    elif page == "Income":
+        page_income(L, m)
     elif not m:
         st.info("Upload a statement or sync your banks (Manage → Bank sync) to get started.")
     else:

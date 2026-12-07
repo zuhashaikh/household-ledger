@@ -24,7 +24,10 @@ CARD_PAYMENT = re.compile(r"payment\s*-?\s*thank\s*you|thank\s*you\s*-?\s*paymen
                           r"(credit\s*c(ar)?d|crd|card)\s*(auto\s*pay|autopay|e?-?payment|e?pay|pmt)|"
                           r"payment to (chase|wells fargo|wf|amex|citi|discover|capital one)|"
                           r"(chase|wells\s*fargo|wf)\s*(credit\s*)?card\s*(auto\s*pay|autopay|payment|pmt|epay)|"
-                          r"payment received|amex epayment|discover e-payment|applecard gsbank", re.I)
+                          r"payment received|amex epayment|discover e-payment|applecard gsbank|"
+                          r"citi\s*(card\s*)?(auto\s*pay|autopay|online\s*payment|payment)|capital\s*one\s*(mobile\s*|online\s*)?(pymt|pmt|payment)|"
+                          r"crcardpmt|american\s*express\s*(ach\s*)?(pmt|payment)|amex\s*(auto\s*pay|autopay)|barclaycard\s*(pmt|payment)|"
+                          r"synchrony\s*(bank\s*)?(pmt|payment)|bilt\s*(pmt|payment)", re.I)
 # Moving money between your own accounts.
 OWN_TRANSFER = re.compile(r"\bonline transfer\b|\btransfer (to|from) (sav|chk|check|acct|account|my|share|\S*x{2,}|\S*\d{4})|"
                           r"\bxfer\b|moneyline", re.I)
@@ -34,6 +37,9 @@ MONEY_MOVE = re.compile(r"zelle|transfer|xfer|venmo|cash app|paypal\s*\*?\s*(tra
 # A credit that undoes an earlier charge: a reversed or returned Zelle, a cancelled payment, a chargeback.
 REVERSAL = re.compile(r"revers|returned|\breturn\b|cancel|chargeback|refund|credit adj", re.I)
 DONT_COUNT = "Don't count"
+# Money coming in from outside the household: pay, tax refunds, interest.
+INCOME_PAT = re.compile(r"payroll|payrll|\bdir(ect)?\.?\s*dep|direct\s*deposit|salary|\badp\b|gusto|paychex|\bpay\s*roll|"
+                        r"tax\s*ref|treas\s*310|irs\s*treas|interest\s*(paid|payment|earned)|dividend", re.I)
 DEFAULT_EXCLUDE = re.compile(r"transfer|credit card payment|payment|paycheck|income|deposit|refund reversal", re.I)
 
 
@@ -538,6 +544,9 @@ class Ledger:
             return "Transfer"
         if CARD_PAYMENT.search(d):
             return "Credit Card Payment"
+        if t.get("is_income") == "1" or (float(t.get("spend") or 0) < 0 and str(t.get("is_income") or "") != "0" and INCOME_PAT.search(d)
+                                         and not (MONEY_MOVE.search(d) and (SPOUSE_NAME["zuha"].search(d) or SPOUSE_NAME["aneeq"].search(d)))):
+            return "Income"   # pay, a tax refund, interest: money in, never negative spending
         other = {"zuha": "aneeq", "aneeq": "zuha"}.get(self.payer_of(t) or "")
         if OWN_TRANSFER.search(d) and other and not SPOUSE_NAME[other].search(d):
             return "Transfer"
@@ -971,6 +980,80 @@ class Ledger:
         out = [t for t in self.txns if not t.get("synthetic") and abs(float(t.get("spend") or 0)) >= 50 and str(t.get("date", "")) >= since
                and (self.is_loan(t) or self.contrib_of(t) or MONEY_MOVE.search(str(t.get("desc") or "")))]
         return sorted(out, key=lambda t: (t.get("date", ""), t["id"]), reverse=True)
+
+    # ---------- income ----------
+    def income_of(self, t: dict) -> str | None:
+        """Whose income this deposit is, if it's household income: money in from outside the two of you (pay, a tax
+        refund, interest). Found automatically by its description, or set by hand on the Income tab (is_income).
+        Never money between you, a loan, a move between your own accounts, a card payment, or a refund."""
+        if t.get("synthetic") or float(t.get("spend") or 0) >= 0:
+            return None
+        flag = str(t.get("is_income") or "")
+        if flag == "0":
+            return None
+        who = self.payer_of(t) or "unset"
+        if flag == "1":
+            return who
+        d = str(t.get("desc") or "")
+        if (self.is_loan(t) or self.contrib_of(t) or t.get("not_between") or t.get("between") or OWN_TRANSFER.search(d)
+                or CARD_PAYMENT.search(d) or self.refund_matches().get(t.get("id"))
+                or (MONEY_MOVE.search(d) and (SPOUSE_NAME["zuha"].search(d) or SPOUSE_NAME["aneeq"].search(d)))):
+            return None
+        return who if INCOME_PAT.search(d) else None
+
+    def income(self, m: str) -> dict:
+        """Household income for month m, by person. Take-home pay as deposited, plus what was taken from pay before
+        it arrived (e.g. the FSA), since that is counted as spending: so income minus spending is what was left."""
+        rows = []
+        raw = self.month_txns(m, with_deductions=False, split=False)
+        for t in raw:
+            who = self.income_of(t)
+            if who:
+                rows.append({"t": t, "who": who, "amount": -float(t["spend"]), "kind": "deposit"})
+        for t in self.deduction_txns(m) if raw else []:
+            rows.append({"t": t, "who": t.get("payer") or "zuha", "amount": float(t["spend"]), "kind": "from pay"})
+        by = {"zuha": 0.0, "aneeq": 0.0, "shared": 0.0, "unset": 0.0}
+        for r in rows:
+            by[r["who"] if r["who"] in by else "unset"] += r["amount"]
+        spent = sum(self.compute(m)["paid"].values()) if raw else 0.0
+        total = sum(by.values())
+        found = any(r["kind"] == "deposit" for r in rows)   # no pay found yet: income isn't known, so neither is what's left
+        return {"rows": rows, "by": by, "total": total, "spent": spent, "left": total - spent, "found": found}
+
+    def deposit_candidates(self, m: str) -> list[dict]:
+        """Money that came in during month m and isn't counted as income, for ticking on by hand: everything except
+        money between you, loans, moves between your own accounts, card payments and refunds."""
+        out = []
+        for t in self.month_txns(m, with_deductions=False, split=False):
+            if t.get("synthetic") or float(t.get("spend") or 0) >= 0 or self.income_of(t):
+                continue
+            d = str(t.get("desc") or "")
+            if (self.is_loan(t) or self.contrib_of(t) or OWN_TRANSFER.search(d) or CARD_PAYMENT.search(d)
+                    or self.refund_matches().get(t.get("id"))):
+                continue
+            out.append(t)
+        return out
+
+    # ---------- card payments with no card data ----------
+    def card_payment_unmatched(self, t: dict) -> bool:
+        """A card payment out of a bank account that no card in the ledger shows coming in (same amount, within 10
+        days). Its purchases aren't in the ledger, so leaving the payment out would leave that spending out entirely."""
+        if t.get("synthetic") or float(t.get("spend") or 0) <= 0 or t.get("cat_override") or t.get("card_ok"):
+            return False
+        if not CARD_PAYMENT.search(str(t.get("desc") or "")):
+            return False
+        key = (id(self.txns), len(self.txns))
+        if getattr(self, "_cp_key", None) != key:
+            import datetime as _dt
+            day = lambda x: _dt.date.fromisoformat(str(x.get("date"))[:10]).toordinal()
+            credits: dict[float, list] = {}
+            for x in self.txns:
+                if not x.get("synthetic") and float(x.get("spend") or 0) < 0 and x.get("date"):
+                    credits.setdefault(round(-float(x["spend"]), 2), []).append((day(x), account_key(x.get("account"))))
+            self._cp, self._cp_key, self._cp_day = credits, key, day
+        mine = account_key(t.get("account"))
+        d0 = self._cp_day(t)
+        return not any(acct != mine and abs(dd - d0) <= 10 for dd, acct in self._cp.get(round(float(t["spend"]), 2), []))
 
     def between_rows(self, m: str) -> list[dict]:
         """Transfers in month m that are, or could be, money between you, as they show on Settle up: each copy on

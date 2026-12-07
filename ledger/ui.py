@@ -987,7 +987,30 @@ def big_lifts(L: Ledger, mo: str, n: int = 3, compact: bool = False) -> str:
             'big expenses, budgeted or not. Charges not on a budget line are named by payee, with repeat payments to the same payee added up.</p>')
 
 
-def review_box(groups: list[dict], n_off: int, off_total: float, off_by: dict, dups: int = 0) -> str:
+def income_strip(L: Ledger, mo: str) -> str:
+    """Income · Spent · Left for the month, at the top of This month."""
+    inc = L.income(mo)
+    if not inc["rows"] and inc["spent"] < .5:
+        return ""
+    by = " · ".join(f'<span class="dot d-{w}"></span>{PEOPLE[w]} {m(inc["by"][w])}' for w in ("zuha", "aneeq") if abs(inc["by"][w]) >= .5)
+    left = inc["left"]
+    col = "good" if left >= 0 else "bad"
+    if not inc["found"]:
+        return ('<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">Income</span>'
+                f'No paycheck found for {e(month_label(mo).split()[0])} yet, so income and what&#39;s left aren&#39;t shown. '
+                'If one came in, tick it on the Income tab.</div>')
+    note = ("No paychecks found yet this month: see the Income tab." if not inc["rows"] else
+            "Income is take-home pay plus what&#39;s taken from pay first (it counts as spending). Fix it on the Income tab.")
+    return ('<div class="lg-summary" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px">'
+            f'<div><span class="lg-eyebrow">Income in {e(month_label(mo).split()[0])}</span><span class="big num">{m(inc["total"])}</span>'
+            f'<span class="lg-muted" style="font-size:13px">{by or note}</span></div>'
+            f'<div><span class="lg-eyebrow">Spent</span><span class="big num">{m(inc["spent"])}</span>'
+            '<span class="lg-muted" style="font-size:13px">household spending, big expenses included</span></div>'
+            f'<div><span class="lg-eyebrow">{"Left" if left >= 0 else "Overspent"}</span><span class="big num" style="color:var(--{col})">{m(abs(left))}</span>'
+            f'<span class="lg-muted" style="font-size:13px">{note if by else ""}</span></div></div>')
+
+
+def review_box(groups: list[dict], n_off: int, off_total: float, off_by: dict, dups: int = 0, extra: list[str] | None = None) -> str:
     """A short to-do list for the month: lines that look wrong and charges that need a decision."""
     items = []
     for g in groups:
@@ -1005,6 +1028,7 @@ def review_box(groups: list[dict], n_off: int, off_total: float, off_by: dict, d
         who = " · ".join(f'<span class="dot d-{w}"></span>{"Shared" if w == "shared" else PEOPLE[w]} {m(v)}' for w, v in off_by.items() if abs(v) >= .5)
         items.append(f'<b>{m(off_total)} spent outside the budget</b> ({n_off} charge{"s" if n_off != 1 else ""}): {who}. '
                      'Worth a look: see Charges → Outside the budget.')
+    items += extra or []
     if not items:
         return '<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review</span><span style="color:var(--good)">✓ Nothing to check this month.</span></div>'
     return (f'<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review · {len(items)}</span>'
