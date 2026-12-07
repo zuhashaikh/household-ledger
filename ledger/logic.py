@@ -544,7 +544,8 @@ class Ledger:
             return "Transfer"
         if CARD_PAYMENT.search(d):
             return "Credit Card Payment"
-        if t.get("is_income") == "1" or (float(t.get("spend") or 0) < 0 and str(t.get("is_income") or "") != "0" and INCOME_PAT.search(d)
+        if t.get("is_income") == "1" or (float(t.get("spend") or 0) < 0 and str(t.get("is_income") or "") != "0"
+                                         and (INCOME_PAT.search(d) or self.income_source(t))
                                          and not (MONEY_MOVE.search(d) and (SPOUSE_NAME["zuha"].search(d) or SPOUSE_NAME["aneeq"].search(d)))):
             return "Income"   # pay, a tax refund, interest: money in, never negative spending
         other = {"zuha": "aneeq", "aneeq": "zuha"}.get(self.payer_of(t) or "")
@@ -982,6 +983,43 @@ class Ledger:
         return sorted(out, key=lambda t: (t.get("date", ""), t["id"]), reverse=True)
 
     # ---------- income ----------
+    def income_sources(self) -> list[dict]:
+        """Payers whose deposits are always income, as regular expressions on the description. Default: Zuha's pay from
+        Remote (but not a Chase "remote online deposit", which is a mobile check deposit)."""
+        r = self.rules.get("income_sources")
+        if r is None:
+            r = [{"match": r"\bremote\b(?!\s*online\s*dep)", "label": "Remote (Zuha's pay)"}]
+        return [x for x in r if x and x.get("match")]
+
+    def income_source(self, t: dict) -> dict | None:
+        d = str(t.get("desc") or "")
+        for x in self.income_sources():
+            try:
+                if re.search(x["match"], d, re.I):
+                    return x
+            except re.error:
+                continue
+        return None
+
+    def not_income_reason(self, t: dict) -> str:
+        """Why a deposit isn't counted as income, in plain words (for the Income tab)."""
+        d = str(t.get("desc") or "")
+        if str(t.get("is_income") or "") == "0":
+            return "you unticked it"
+        if self.is_loan(t):
+            return "it's the loan"
+        if self.contrib_of(t) or t.get("not_between") or t.get("between"):
+            return "it's money between you (see Settle up)"
+        if CARD_PAYMENT.search(d):
+            return "it looks like a card payment"
+        if OWN_TRANSFER.search(d):
+            return "it looks like a move between your own accounts"
+        if self.refund_matches().get(t.get("id")):
+            return "it's a refund of a purchase"
+        if MONEY_MOVE.search(d) and (SPOUSE_NAME["zuha"].search(d) or SPOUSE_NAME["aneeq"].search(d)):
+            return "it's money between you"
+        return "not recognized as pay; tick it if it is"
+
     def income_of(self, t: dict) -> str | None:
         """Whose income this deposit is, if it's household income: money in from outside the two of you (pay, a tax
         refund, interest). Found automatically by its description, or set by hand on the Income tab (is_income).
@@ -994,6 +1032,8 @@ class Ledger:
         who = self.payer_of(t) or "unset"
         if flag == "1":
             return who
+        if self.income_source(t) and not (self.is_loan(t) or self.contrib_of(t)):
+            return who   # a payer you've said is always income
         d = str(t.get("desc") or "")
         if (self.is_loan(t) or self.contrib_of(t) or t.get("not_between") or t.get("between") or OWN_TRANSFER.search(d)
                 or CARD_PAYMENT.search(d) or self.refund_matches().get(t.get("id"))
@@ -1021,15 +1061,13 @@ class Ledger:
         return {"rows": rows, "by": by, "total": total, "spent": spent, "left": total - spent, "found": found}
 
     def deposit_candidates(self, m: str) -> list[dict]:
-        """Money that came in during month m and isn't counted as income, for ticking on by hand: everything except
-        money between you, loans, moves between your own accounts, card payments and refunds."""
+        """Money that came in during month m and isn't counted as income, for ticking on by hand. Everything that came
+        in is listed (with the reason it isn't counted), except money between you and the loan, which live on Settle up."""
         out = []
         for t in self.month_txns(m, with_deductions=False, split=False):
             if t.get("synthetic") or float(t.get("spend") or 0) >= 0 or self.income_of(t):
                 continue
-            d = str(t.get("desc") or "")
-            if (self.is_loan(t) or self.contrib_of(t) or OWN_TRANSFER.search(d) or CARD_PAYMENT.search(d)
-                    or self.refund_matches().get(t.get("id"))):
+            if self.is_loan(t) or self.contrib_of(t) or (self.payer_of(t) == "aneeq" and self.never_spending(t) == "Transfer"):
                 continue
             out.append(t)
         return out

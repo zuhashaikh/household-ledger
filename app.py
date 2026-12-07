@@ -999,20 +999,36 @@ def page_income(L: Ledger, m: str | None):
                  column_config={"Kept": st.column_config.TextColumn(help="Share of income left after spending")})
     inc = L.income(m)
     html(f'<div class="lg-h2">Income in {ui.e(month_label(m))}</div><p class="lg-note" style="margin:0 0 8px">Everything that came in '
-         'this month from outside the two of you. Tick <b>Income</b> for what counts (pay, a tax refund, interest) and untick anything '
-         'that isn&#39;t, then Save. Your choice is kept for that deposit.</p>')
+         'this month (money between you and the loan are on Settle up). Tick <b>Income</b> for what counts (pay, a tax refund, interest) '
+         'and untick anything that isn&#39;t, then Save. Ticking a deposit also remembers its payer, so their deposits count by themselves '
+         'from then on.</p>')
     deposits = [r["t"] for r in inc["rows"] if r["kind"] == "deposit"] + L.deposit_candidates(m)
     if deposits:
         deposits.sort(key=lambda t: (t["date"], t["id"]), reverse=True)
         df = pd.DataFrame([{"Date": t["date"], "From": t["desc"], "Into": t.get("account", ""),
                             "Whose": PEOPLE.get(L.payer_of(t) or "", "Not set"), "Amount": -t["spend"],
-                            "Income": bool(L.income_of(t))} for t in deposits])
-        ed = st.data_editor(df, hide_index=True, width="stretch", key=ek(f"income-{m}"), disabled=["Date", "From", "Into", "Whose", "Amount"],
+                            "Income": bool(L.income_of(t)),
+                            "Why": (("ticked by hand" if str(t.get("is_income") or "") == "1" else
+                                     f"always income: {L.income_source(t).get('label') or 'payer you ticked'}" if L.income_source(t) else
+                                     "pay, refund or interest, by its description") if L.income_of(t) else "Not counted: " + L.not_income_reason(t))}
+                           for t in deposits])
+        ed = st.data_editor(df, hide_index=True, width="stretch", key=ek(f"income-{m}"), disabled=["Date", "From", "Into", "Whose", "Amount", "Why"],
                             column_config={"Amount": st.column_config.NumberColumn(format="dollar"),
                                            "Income": st.column_config.CheckboxColumn(help="Counts as household income")})
         if st.button("Save", type="primary", key=f"income-save-{m}"):
             changes = {t["id"]: {"is_income": "1" if bool(ed.iloc[i]["Income"]) else "0"}
                        for i, t in enumerate(deposits) if bool(ed.iloc[i]["Income"]) != bool(df.iloc[i]["Income"])}
+            # remember the payer of anything ticked, so their deposits count by themselves from now on
+            new_src = []
+            for i, t in enumerate(deposits):
+                if bool(ed.iloc[i]["Income"]) and not bool(df.iloc[i]["Income"]) and not L.income_source(t):
+                    key = learn_key(t["desc"])
+                    if key and key not in [x.get("label") for x in new_src]:
+                        new_src.append({"match": r"\s*".join(re.escape(w) for w in key.split()), "label": key})
+            if new_src:
+                rules = fresh()[1].rules
+                rules["income_sources"] = [*L.income_sources(), *new_src]
+                save_config("rules", rules)
             if changes:
                 update_txns(changes)
                 st.session_state["inc-flash"] = f"Saved {len(changes)} change{'s' if len(changes) != 1 else ''}."
@@ -1021,6 +1037,17 @@ def page_income(L: Ledger, m: str | None):
         html('<p class="lg-note">Nothing came in from outside the two of you this month yet.</p>')
     if st.session_state.get("inc-flash"):
         st.success(st.session_state.pop("inc-flash"))
+    srcs = L.income_sources()
+    if srcs:
+        with st.expander(f"Payers whose deposits always count as income · {len(srcs)}"):
+            for j, x in enumerate(srcs):
+                c1, c2 = st.columns([4, 1])
+                c1.markdown(f"**{x.get('label') or x['match']}**")
+                if c2.button("Forget", key=f"src-rm-{j}"):
+                    rules = fresh()[1].rules
+                    rules["income_sources"] = [y for k, y in enumerate(L.income_sources()) if k != j]
+                    save_config("rules", rules)
+                    st.rerun()
     pay = [r for r in inc["rows"] if r["kind"] == "from pay"]
     if pay:
         html('<p class="lg-note">Also counted as income, because it&#39;s taken from pay before it arrives: '
