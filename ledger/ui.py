@@ -607,8 +607,8 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
                       f'<td class="r num">{m(abs(t["spend"]), True)}</td></tr>' for t in sorted(tx, key=lambda t: t["date"]))
     tx_html = (f'<div class="lg-eyebrow" style="margin:14px 0 6px">Money counted between you in {e(month_label(r["month"]))}</div>'
                f'<div class="lg-scroll"><table class="lg-table"><tbody>{tx_rows}</tbody></table></div>'
-               '<p class="lg-note">If something here isn&#39;t really money between you, open it on This month under Other charges → Money between you '
-               'and set <b>What is this money?</b> to Zuha&#39;s income or Not between us.</p>') if tx_rows else ""
+               '<p class="lg-note">If something here isn&#39;t really money between you, change <b>Counts as</b> for it in the Money between you table above '
+               '(Zuha&#39;s income, Loan, or Not between us).</p>') if tx_rows else ""
     return (f'<div class="lg-h2">Where Aneeq&#39;s money went, {e(month_label(r["month"]))}</div>'
             f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays the rows below in order, top to bottom. '
             f'Only what&#39;s left after the last row is credit for next month.{ab}</p>'
@@ -652,7 +652,7 @@ def person_budget(L: Ledger, mo: str, who: str) -> str:
     note += ('<p class="lg-note">Regulars only. Extras are paid from the shared big-ticket fund: see the Big-ticket fund tab.</p>')
     if pb["unassigned"] >= 1:
         note += (f'<p class="lg-note">{m(pb["unassigned"])} of spending this month has no person yet and isn&#39;t counted for anyone. '
-                 'Assign it on This month under Other charges.</p>')
+                 'Assign it on This month under Charges → Outside the budget.</p>')
     return (f'{head}{note}<div class="lg-scroll" style="margin-top:10px"><table class="lg-table"><thead><tr><th>Line</th><th class="r">{e(name)}&#39;s budget</th>'
             f'<th class="r">Spent</th><th></th><th>Status</th></tr></thead><tbody>{"".join(out)}</tbody></table></div>')
 

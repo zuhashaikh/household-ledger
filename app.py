@@ -16,7 +16,7 @@ import uuid
 import pandas as pd
 import streamlit as st
 
-from ledger.logic import (DONT_COUNT, rename_line, learn_key, merchant_key, DEFAULT_EXCLUDE, DEFAULT_SECTION, PAYER_LABEL, PEOPLE, SECTIONS, Ledger, month_label)
+from ledger.logic import (DONT_COUNT, MONEY_IN, rename_line, learn_key, merchant_key, DEFAULT_EXCLUDE, DEFAULT_SECTION, PAYER_LABEL, PEOPLE, SECTIONS, Ledger, month_label)
 from ledger import bankfeed, ui
 from ledger.store import TX_COLS, GoogleStore, LocalStore, now_iso
 
@@ -247,6 +247,11 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     extra = [f'<b>{ui.m(sum(r["t"]["spend"] for r in cpu))} paid to {"a card" if len(cpu) == 1 else str(len(cpu)) + " cards"} with no '
              'statements in the ledger</b>, so those purchases aren&#39;t counted. Add the card&#39;s statements, or count the payment: '
              'see Charges → Outside the budget.'] if cpu else []
+    mi = [r for r in recs_all if r["flags"]["mi"] and not (L.is_loan(r["t"]) or r["t"].get("between") or r["t"].get("income"))]
+    if mi:
+        extra.append(f'<b>{ui.m(-sum(r["t"]["spend"] for r in mi))} came in that the app can&#39;t place</b> '
+                     f'({len(mi)} credit{"s" if len(mi) != 1 else ""}), so it isn&#39;t lowering spending yet. Say what it is: '
+                     'see Charges → Outside the budget.')
     html(ui.review_box(groups, len(off), sum(r["t"]["spend"] for r in off), off_by, len(dups), extra))
     close_month_toggle(L, m, f"close-ov-{m}")
     if st.session_state.get("flash"):
@@ -291,10 +296,10 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
 
     # ---- Charges: one list, one home per charge
     html('<div class="lg-h2">Charges</div>')
-    on_settle = lambda r: r["flags"]["cb"] or L.is_loan(r["t"]) or r["t"].get("between") or r["t"].get("income")
-    FILTERS = {"Outside the budget": lambda r: (attention(r) or r["flags"]["cpu"]) and not on_settle(r), "All": lambda r: not on_settle(r),
+    on_settle = lambda r: r["flags"]["cb"] or L.is_loan(r["t"]) or r["t"].get("between") or r["t"].get("income") or L.income_of(r["t"])   # lives on Settle up or the Income tab
+    FILTERS = {"Outside the budget": lambda r: (attention(r) or r["flags"]["cpu"] or r["flags"]["mi"]) and not on_settle(r), "All": lambda r: not on_settle(r),
                "Big expenses": lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not on_settle(r),
-               "Not counted": lambda r: r["flags"]["ex"] and not on_settle(r) and not r["flags"]["cpu"]}
+               "Not counted": lambda r: r["flags"]["ex"] and not on_settle(r) and not r["flags"]["cpu"] and not r["flags"]["mi"]}
     n_between = len(L.between_rows(m))
     counts = {k: sum(1 for r in recs_all if f(r)) for k, f in FILTERS.items()}
     if sel_line:
@@ -329,7 +334,8 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
                                       "paid. If it belongs on a line, set its Line (or ★ for a big expense, or 🚫 if it isn&#39;t really spending); "
                                       "otherwise it stays here as unplanned spending.",
                  "Not counted": "These aren&#39;t household spending, so they stay out of the totals on purpose: card payments (their purchases are "
-                                "counted from the card&#39;s own statement), transfers between your own accounts, income, and anything set to 🚫."}
+                                "counted from the card&#39;s own statement), transfers between your own accounts, and anything set to 🚫. Income isn&#39;t listed "
+                                "here: it&#39;s on the Income tab."}
         if not q and notes.get(view):
             html(f'<p class="lg-note" style="margin:4px 0 8px">{notes[view]}</p>')
         compact = q == "" and view not in ("Not counted", "All")
@@ -565,6 +571,9 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
             lent = (t["spend"] < 0) if his_side else (t["spend"] > 0)
             status = (f"Loan: {'Zuha lent Aneeq' if lent else 'Aneeq paid back'} {ui.m(abs(t['spend']), True)} · tracked under Settle up → Loan, "
                       "not in the monthly dues" + (" (counted once, from Zuha's copy of this transfer)" if his_side and t["id"] not in L._loan_map()["aneeq_only"] else ""))
+        elif c == MONEY_IN:
+            status = ("Money in, not sorted yet: it doesn't lower spending until you say what it is. A refund? Set its Line. "
+                      "Pay or other income? Tick it on the Income tab. Neither? 🚫 Don't count.")
         elif ex and t.get("income"):
             status = "Not spending: marked Zuha's income · doesn't pay down what Aneeq owes"
         elif ex and t.get("not_between"):
@@ -607,7 +616,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         if t.get("cat_override") == DONT_COUNT:
             line_val, status = "🚫 " + DONT_COUNT, "Not counted (you chose this) · set a Line to count it again"
         hp = bool(sp) and any(L.proj_of(x) for x in sp)
-        out.append({"id": t["id"], "t": t, "c": c, "flags": {"cpu": cpu, "cb": bool(cb), "pj": bool(pj), "ex": ex, "sp": bool(sp), "hp": hp, "who": who,
+        out.append({"id": t["id"], "t": t, "c": c, "flags": {"mi": c == MONEY_IN and not cb and not pj, "cpu": cpu, "cb": bool(cb), "pj": bool(pj), "ex": ex, "sp": bool(sp), "hp": hp, "who": who,
                                                               "nib": not (ex or cb or pj or sp) and c not in budget_set},
                     "rec": {"Date": t["date"], "Merchant": t["desc"], "Paid from": PAID_NAME.get(L.payer_of(t) or "", "⚪ not set"),
                             "Amount": t["spend"], "Line": line_val,
@@ -975,6 +984,31 @@ def page_settle(L: Ledger, m: str | None = None):
         st.success(st.session_state.pop("loan-flash"))
     between_tools(L, m or (L.months()[-1] if L.months() else None))
     html(rest)
+    why_changed(L)
+
+
+def why_changed(L: Ledger):
+    """Past months are recalculated whenever a rule changes. This reruns your data with each recent change undone,
+    so a balance that moved on its own can be traced to the change that moved it."""
+    with st.expander("Why did a past month's amount change?"):
+        st.caption("Every month is recalculated from your data each time the app opens, so a rule change can move a past "
+                   "month even when you changed nothing. This reruns your data with each recent change undone and shows "
+                   "which months it moved. Positive = the change raised what Aneeq owes; negative = it lowered it (or gave him credit).")
+        if not st.toggle("Run the check", key="why-run"):
+            return
+        fmt = lambda x: (f"owes {ui.m(x, True)}" if x > 0.005 else f"credit {ui.m(-x, True)}" if x < -0.005 else "settled")
+        any_moved = False
+        for w in L.why_changed():
+            if not w["months"]:
+                continue
+            any_moved = any_moved or w["key"] != "all"
+            html(f'<div class="lg-h2" style="font-size:15px;margin-top:10px">{ui.e(w["label"])}</div>')
+            st.dataframe(pd.DataFrame([{"Month": month_label(x["month"]), "Without this change": fmt(x["before"]),
+                                        "Now": fmt(x["now"]), "Moved by": ("+" if x["diff"] > 0 else "−") + ui.m(abs(x["diff"]), True)}
+                                       for x in w["months"]]), hide_index=True, width="stretch")
+        if not any_moved:
+            st.success("None of the recent changes moved any month. If a month still changed, it was data: a new or "
+                       "edited transaction, a line or person picked, or a budget change.")
 
 
 def page_income(L: Ledger, m: str | None):
@@ -1186,7 +1220,7 @@ def run_sync(person: str) -> tuple[str, list[str]]:
             for t, r in zip(unknown, done):
                 t["category"] = r["category"]
         except Exception:  # noqa: BLE001 — leave them for the Not in budget tab
-            errs.append("Claude couldn't categorize some new charges; they're on This month under Other charges → Not on a budget line.")
+            errs.append("Claude couldn't categorize some new charges; they're on This month under Charges → Outside the budget.")
     # New accounts: Chase is Zuha's, Wells Fargo is Aneeq's.
     rules, changed = LL.rules, False
     for a in {t["account"] for t in new}:

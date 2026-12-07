@@ -37,6 +37,15 @@ MONEY_MOVE = re.compile(r"zelle|transfer|xfer|venmo|cash app|paypal\s*\*?\s*(tra
 # A credit that undoes an earlier charge: a reversed or returned Zelle, a cancelled payment, a chargeback.
 REVERSAL = re.compile(r"revers|returned|\breturn\b|cancel|chargeback|refund|credit adj", re.I)
 DONT_COUNT = "Don't count"
+# Money that came in and the app can't tell what it is: not a refund it matched, not pay, not a line you picked.
+# It doesn't lower spending until you say what it is.
+MONEY_IN = "Money in (not sorted)"
+# Old card-payment wording, before Citi, Capital One, Amex and others were recognized (for "Why past months changed").
+OLD_CARD_PAYMENT = re.compile(r"payment\s*-?\s*thank\s*you|thank\s*you\s*-?\s*payment|automatic payment|"
+                              r"(credit\s*c(ar)?d|crd|card)\s*(auto\s*pay|autopay|e?-?payment|e?pay|pmt)|"
+                              r"payment to (chase|wells fargo|wf|amex|citi|discover|capital one)|"
+                              r"(chase|wells\s*fargo|wf)\s*(credit\s*)?card\s*(auto\s*pay|autopay|payment|pmt|epay)|"
+                              r"payment received|amex epayment|discover e-payment|applecard gsbank", re.I)
 # Money coming in from outside the household: pay, tax refunds, interest.
 INCOME_PAT = re.compile(r"payroll|payrll|\bdir(ect)?\.?\s*dep|direct\s*deposit|salary|\badp\b|gusto|paychex|\bpay\s*roll|"
                         r"tax\s*ref|treas\s*310|irs\s*treas|interest\s*(paid|payment|earned)|dividend", re.I)
@@ -119,6 +128,7 @@ class Ledger:
     projects: list = field(default_factory=list)
     txns: list = field(default_factory=list)
     fund_cfg: dict = field(default_factory=dict)
+    compat: dict = field(default_factory=dict)   # switch recent rule changes off, to see what each one did to past months
 
     def __post_init__(self):
         self.rules = norm_rules(self.rules)
@@ -542,8 +552,10 @@ class Ledger:
         d = str(t.get("desc") or "")
         if self.payer_of(t) == "aneeq" and MONEY_MOVE.search(d) and SPOUSE_NAME["zuha"].search(d):
             return "Transfer"
-        if CARD_PAYMENT.search(d):
+        if (OLD_CARD_PAYMENT if self.compat.get("cards") else CARD_PAYMENT).search(d):
             return "Credit Card Payment"
+        if self.compat.get("income"):
+            return None
         if t.get("is_income") == "1" or (float(t.get("spend") or 0) < 0 and str(t.get("is_income") or "") != "0"
                                          and (INCOME_PAT.search(d) or self.income_source(t))
                                          and not (MONEY_MOVE.search(d) and (SPOUSE_NAME["zuha"].search(d) or SPOUSE_NAME["aneeq"].search(d)))):
@@ -560,11 +572,17 @@ class Ledger:
             orig = self.refund_matches().get(t.get("id"))
             if orig:  # a refund or reversal counts on the same line as the charge it undoes
                 return self.cat_of(orig)
-        return (t.get("cat_override") or self.never_spending(t) or self.fixed_line(t) or self.learned(t).get("line") or self.pat_cat(t) or self.rules["recat"].get(t.get("mk", ""))
-                or self.rules["catmap"].get(t.get("category", "")) or t.get("category") or "Uncategorized")
+        known = (t.get("cat_override") or self.never_spending(t) or self.fixed_line(t) or self.learned(t).get("line") or self.pat_cat(t)
+                 or self.rules["recat"].get(t.get("mk", "")))
+        if known:
+            return known
+        if (float(t.get("spend") or 0) < 0 and not t.get("synthetic") and not self.compat.get("money_in")
+                and self.contrib_of(t) is None):
+            return MONEY_IN   # a credit nobody has sorted: it doesn't lower spending until you say what it is
+        return self.rules["catmap"].get(t.get("category", "")) or t.get("category") or "Uncategorized"
 
     def is_excluded(self, cat: str) -> bool:
-        if cat == DONT_COUNT:
+        if cat in (DONT_COUNT, MONEY_IN):
             return True
         v = self.rules["exclude"].get(cat)
         if v is True or v is False:
@@ -586,7 +604,7 @@ class Ledger:
         c = self.cat_of(t)
         if self.rules["category"].get(c):
             return self.rules["category"][c], "line owner"
-        pay = self.payer_of(t)
+        pay = None if self.compat.get("payer") else self.payer_of(t)
         if pay:  # nobody picked a person: it counts toward whoever's account paid it
             return pay, "paid from their account"
         return None, "not assigned yet"
@@ -905,7 +923,7 @@ class Ledger:
             alloc = []
             for key, label in self.SETTLE_ORDER:
                 due = dues.get(key, 0.0)
-                from_spend = min(due, spend_extra)
+                from_spend = 0.0 if (key == "carried" and self.compat.get("support")) else min(due, spend_extra)
                 spend_extra -= from_spend
                 from_cash = min(due - from_spend, cash)
                 cash -= from_cash
@@ -926,7 +944,7 @@ class Ledger:
             pool += max(0.0, total - his_x2)
             unpaid = sum(a["unpaid"] for a in alloc)
             start = bal
-            support_credit = spend_extra   # what he paid toward Zuha's side beyond his dues: credit for next month
+            support_credit = 0.0 if self.compat.get("support") else spend_extra   # what he paid toward Zuha's side beyond his dues: credit for next month
             credit = cash + support_credit
             bal = unpaid if unpaid > 0.005 else (-credit if credit > 0.005 else 0.0)
             due_month = sum(max(0.0, v) for v in by.values()) + s["zuha_to_aneeq"]
@@ -937,6 +955,30 @@ class Ledger:
                         "x2_total": total, "x2_his": his_x2, "x2_extra": extra_x2, "x2_pct": x2_pct,
                         "x2_deficit": deficit, "x2_to_deficit": to_deficit, "x2_pool": pool,
                         "alloc": alloc, "skipped": s["skipped"]})
+        return out
+
+    CHANGES = [("support", "Extra Aneeq pays toward Zuha's side carries forward as credit"),
+               ("cards", "More card payments recognized (Citi, Capital One, Amex and others) and not counted as spending"),
+               ("income", "Pay, tax refunds and interest no longer lower spending"),
+               ("money_in", "Money in that nobody sorted no longer lowers spending"),
+               ("payer", "Charges nobody assigned count toward whoever's account paid")]
+
+    def why_changed(self) -> list[dict]:
+        """For each recent rule change: rerun Settle up with just that change undone, and report every month where
+        Aneeq's balance at the end of the month would differ. diff > 0: the change raised what he owes."""
+        now = {r["month"]: r for r in self.settle_rows()}
+        out = []
+        for key, label in self.CHANGES + [("all", "All of the above together")]:
+            flags = {k: True for k, _ in self.CHANGES} if key == "all" else {key: True}
+            old = Ledger(rules=self.rules, plan=self.plan, projects=self.projects, txns=self.txns,
+                         fund_cfg=self.fund_cfg, compat=flags)
+            months = []
+            for r in old.settle_rows():
+                n = now.get(r["month"])
+                if n and abs(n["running"] - r["running"]) >= 0.5:
+                    months.append({"month": r["month"], "before": r["running"], "now": n["running"],
+                                   "diff": n["running"] - r["running"]})
+            out.append({"key": key, "label": label, "months": months})
         return out
 
     def _loan_map(self) -> dict:
@@ -1030,8 +1072,12 @@ class Ledger:
         if flag == "0":
             return None
         who = self.payer_of(t) or "unset"
+        if t.get("income"):
+            return "zuha"   # set on Settle up: money from Aneeq that is Zuha's income (e.g. her tax refund he passed on)
         if flag == "1":
             return who
+        if who == "aneeq" and self._passed_on(t):
+            return None     # he passed it on to Zuha, and it's counted once, as hers
         if self.income_source(t) and not (self.is_loan(t) or self.contrib_of(t)):
             return who   # a payer you've said is always income
         d = str(t.get("desc") or "")
@@ -1040,6 +1086,24 @@ class Ledger:
                 or (MONEY_MOVE.search(d) and (SPOUSE_NAME["zuha"].search(d) or SPOUSE_NAME["aneeq"].search(d)))):
             return None
         return who if INCOME_PAT.search(d) else None
+
+    def _passed_on(self, t: dict) -> bool:
+        """A deposit on Aneeq's account that he then sent on to Zuha, where she marked that transfer Zuha's income
+        (same amount, within 14 days after). It's counted once, as hers."""
+        if "_passed" not in self.__dict__:
+            self.__dict__["_passed"] = [x for x in self.txns if x.get("income") and not x.get("synthetic") and float(x.get("spend") or 0) < 0]
+        try:
+            d0 = datetime.date.fromisoformat(str(t["date"])[:10])
+        except (KeyError, ValueError):
+            return False
+        for x in self._passed:
+            try:
+                d1 = datetime.date.fromisoformat(str(x["date"])[:10])
+            except (KeyError, ValueError):
+                continue
+            if abs(abs(float(x["spend"])) - abs(float(t["spend"]))) < 1 and 0 <= (d1 - d0).days <= 14:
+                return True
+        return False
 
     def income(self, m: str) -> dict:
         """Household income for month m, by person. Take-home pay as deposited, plus what was taken from pay before
