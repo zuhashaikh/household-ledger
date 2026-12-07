@@ -956,6 +956,17 @@ class Ledger:
         self._loan, self._loan_key = {"zuha": zuha_ids, "aneeq_only": {t["id"] for t in aneeq_only}}, key
         return self._loan
 
+    def manual_loans(self) -> list[dict]:
+        return [x for x in self.rules.get("loans") or [] if x and float(x.get("amount") or 0)]
+
+    def loan_candidates(self, days: int = 365) -> list[dict]:
+        """Transfers that could be the loan or a repayment: money moving between your accounts and his, newest first."""
+        import datetime as _dt
+        since = (_dt.date.today() - _dt.timedelta(days=days)).isoformat()
+        out = [t for t in self.txns if not t.get("synthetic") and abs(float(t.get("spend") or 0)) >= 50 and str(t.get("date", "")) >= since
+               and (self.is_loan(t) or self.contrib_of(t) or MONEY_MOVE.search(str(t.get("desc") or "")))]
+        return sorted(out, key=lambda t: (t.get("date", ""), t["id"]), reverse=True)
+
     def is_loan(self, t: dict) -> bool:
         if t.get("synthetic"):
             return False
@@ -974,8 +985,16 @@ class Ledger:
                 amt, side = -float(t["spend"]), "aneeq"         # into Aneeq's account = lent, out of it = paid back
             else:
                 continue
-            bal += amt
-            rows.append({"t": t, "kind": "lent" if amt > 0 else "repaid", "amount": abs(amt), "balance": bal, "side": side})
+            rows.append({"t": t, "amt": amt, "side": side})
+        for x in self.manual_loans():  # entered by hand on Settle up, for transfers not in the ledger
+            a = abs(float(x.get("amount") or 0))
+            amt = a if x.get("kind") != "repaid" else -a
+            rows.append({"t": {"id": "loan:" + str(x.get("id")), "date": str(x.get("date") or ""), "desc": x.get("note") or "Entered by hand",
+                               "account": "Entered by hand", "spend": amt}, "amt": amt, "side": "manual", "manual_id": x.get("id")})
+        rows.sort(key=lambda r: (r["t"].get("date", ""), r["t"]["id"]))
+        for r in rows:
+            bal += r["amt"]
+            r.update(kind="lent" if r["amt"] > 0 else "repaid", amount=abs(r["amt"]), balance=bal)
         lent = sum(r["amount"] for r in rows if r["kind"] == "lent")
         return {"rows": rows, "lent": lent, "repaid": lent - bal, "balance": bal}
 

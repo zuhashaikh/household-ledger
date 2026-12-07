@@ -909,7 +909,68 @@ def page_projects(L: Ledger):
 
 
 def page_settle(L: Ledger, m: str | None = None):
-    html(ui.settle(L, m))
+    top, rest = ui.settle(L, m, parts=True)
+    html(top)
+    if st.session_state.get("loan-flash"):
+        st.success(st.session_state.pop("loan-flash"))
+    loan_tools(L)
+    html(rest)
+
+
+def loan_tools(L: Ledger):
+    """Mark which transfers are the loan (or his repayments), or enter one by hand."""
+    ln = L.loan()
+    with st.expander("**Mark the loan**: pick the transfer, or enter it by hand", expanded=not ln["rows"]):
+        cands = L.loan_candidates()
+        if cands:
+            def lab(t):
+                side = "Aneeq's account" if L.payer_of(t) == "aneeq" else "Zuha's account"
+                flow = ("into" if t["spend"] < 0 else "out of") + " " + side
+                return f"{t['date']} · {t['desc'][:50]} · {money(abs(t['spend']), True)} {flow}" + (" · ✓ loan" if L.is_loan(t) else "")
+            i = st.selectbox("Transfer", range(len(cands)), format_func=lambda i: lab(cands[i]), key="loan-pick",
+                             help="Transfers between your accounts and his from the last year. Either copy of a transfer works; it's counted once.")
+            t = cands[i]
+            if L.is_loan(t):
+                if st.button("Not a loan: count it in the monthly dues again", key="loan-unmark"):
+                    # clear the mark on both copies, so a marked twin doesn't keep it a loan
+                    import datetime as _d
+                    day = lambda x: _d.date.fromisoformat(str(x["date"])[:10]).toordinal()
+                    ids = {t["id"]} | {x["id"] for x in L.txns if x.get("loan") and abs(abs(x["spend"]) - abs(t["spend"])) < .01
+                                       and abs(day(x) - day(t)) <= 5}
+                    update_txns({x: {"loan": None} for x in ids})
+                    st.session_state["loan-flash"] = f"{t['desc'][:40]} counts in the monthly dues again."
+                    st.rerun()
+            elif st.button("Mark as loan", type="primary", key="loan-mark"):
+                update_txns({t["id"]: {"loan": "1", "income": None, "not_between": None}})
+                his = L.payer_of(t) == "aneeq"
+                lent = (t["spend"] < 0) if his else (t["spend"] > 0)
+                st.session_state["loan-flash"] = (f"Marked as loan: {'Zuha lent Aneeq' if lent else 'Aneeq paid back'} "
+                                                  f"{money(abs(t['spend']), True)}. It's out of the monthly dues now.")
+                st.rerun()
+        else:
+            st.caption("No transfers between you in the ledger from the last year.")
+        st.markdown("**Not in the ledger yet?** Enter it by hand. If the bank transfer shows up later, remove this entry and mark the transfer instead, so it isn't counted twice.")
+        c1, c2, c3 = st.columns([1, 1, 1])
+        d = c1.date_input("Date", key="loan-date")
+        a = c2.number_input("Amount", min_value=0.0, step=100.0, key="loan-amt")
+        k = c3.radio("What", ["Zuha lent Aneeq", "Aneeq paid back"], key="loan-kind")
+        note = st.text_input("Note (optional)", key="loan-note", placeholder="e.g. Zelle from savings")
+        if st.button("Add", key="loan-add", disabled=a <= 0):
+            rules = fresh()[1].rules
+            rules["loans"] = list(rules.get("loans") or []) + [{"id": uuid.uuid4().hex[:8], "date": d.isoformat(), "amount": round(a, 2),
+                                                               "kind": "repaid" if k == "Aneeq paid back" else "lent", "note": note.strip()}]
+            save_config("rules", rules)
+            st.session_state["loan-flash"] = f"Added: {k} {money(a, True)} on {d.isoformat()}."
+            st.rerun()
+        for x in L.manual_loans():
+            c1, c2 = st.columns([4, 1])
+            c1.markdown(f"{x['date']} · {'Zuha lent Aneeq' if x.get('kind') != 'repaid' else 'Aneeq paid back'} "
+                        f"{money(float(x['amount']), True)}" + (f" · {x['note']}" if x.get("note") else "") + " · entered by hand")
+            if c2.button("Remove", key=f"loan-rm-{x['id']}"):
+                rules = fresh()[1].rules
+                rules["loans"] = [y for y in rules.get("loans") or [] if y.get("id") != x["id"]]
+                save_config("rules", rules)
+                st.rerun()
 
 
 # ---------------------------------------------------------------- bank sync (SimpleFIN)

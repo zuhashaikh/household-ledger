@@ -389,10 +389,12 @@ def big_card(L: Ledger, p: dict) -> str:
             f'</div>{charges_html}</div>')
 
 
-def settle(L: Ledger, mo: str | None = None) -> str:
+def settle(L: Ledger, mo: str | None = None, parts: bool = False):
+    """Settle up. With parts=True, returns (top: total, this month's dues and the loan; rest: month by month)."""
     rows = L.settle_rows()
     if not rows:
-        return '<p class="lg-note">Add a statement to see what&#39;s owed.</p>'
+        empty = '<p class="lg-note">Add a statement to see what&#39;s owed.</p>'
+        return (empty + loan_html(L, L.loan()), "") if parts else empty
     run = rows[-1]["running"]
     ahead_html = ""
     if run >= 1:
@@ -468,8 +470,9 @@ def settle(L: Ledger, mo: str | None = None) -> str:
             f'<span class="lg-muted" style="font-size:13px">{dues_txt}</span></div>'
             f'<div><span class="lg-eyebrow">Loan</span><span class="big num">{m(max(0.0, ln["balance"]))}</span>'
             f'<span class="lg-muted" style="font-size:13px">{loan_txt} · {loan_sub}</span></div></div>')
-    return (head + dues_math(L, rows, mo) + loan_html(L, ln)
-            + '<div class="lg-h2">Monthly dues, month by month</div>' + how + simple_html + detail + settle_breakdown(L, rows, mo))
+    top = head + dues_math(L, rows, mo) + loan_html(L, ln)
+    rest = '<div class="lg-h2">Monthly dues, month by month</div>' + how + simple_html + detail + settle_breakdown(L, rows, mo)
+    return (top, rest) if parts else top + rest
 
 
 def dues_math(L: Ledger, rows: list, mo: str | None) -> str:
@@ -536,9 +539,8 @@ def dues_math(L: Ledger, rows: list, mo: str | None) -> str:
 def loan_html(L: Ledger, ln: dict) -> str:
     """The loan, apart from the monthly dues: each amount lent and paid back, with the balance after it."""
     if not ln["rows"]:
-        return ('<div class="lg-h2">Loan</div><p class="lg-note">No loan yet. To track one, open the transfer on This month (Other charges → '
-                'Money between you), set <b>What is this money?</b> to Loan and Save. It then counts here and not in the monthly dues. '
-                'Mark his repayments the same way.</p>')
+        return ('<div class="lg-h2">Loan</div><p class="lg-note">No loan yet. Use <b>Mark the loan</b> just below: pick the transfer, '
+                'or enter it by hand if it isn&#39;t in the ledger yet. It then counts here and not in the monthly dues.</p>')
     trs = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(x["t"]["date"])}</td><td><b>{e(x["t"]["desc"])}</b>'
                   f'<span class="why">{e(x["t"].get("account", ""))}{" · Aneeq&#39;s copy (Zuha&#39;s isn&#39;t in the ledger)" if x["side"] == "aneeq" else ""}</span></td>'
                   f'<td>{"Zuha lent" if x["kind"] == "lent" else "Aneeq paid back"}</td>'
