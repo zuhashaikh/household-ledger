@@ -549,9 +549,6 @@ class Ledger:
         (it's already counted once, from Zuha's side)."""
         if t.get("synthetic"):
             return None
-        off = self.offset_of(t)
-        if off:
-            return off["cat"]   # e.g. Durham: the Devon Bank payment and Melissa's Zelles cancel out; neither is household money
         d = str(t.get("desc") or "")
         if self.payer_of(t) == "aneeq" and MONEY_MOVE.search(d) and SPOUSE_NAME["zuha"].search(d):
             return "Transfer"
@@ -585,7 +582,7 @@ class Ledger:
         return self.rules["catmap"].get(t.get("category", "")) or t.get("category") or "Uncategorized"
 
     def is_excluded(self, cat: str) -> bool:
-        if cat in (DONT_COUNT, MONEY_IN) or any(cat == o["cat"] for o in self.offset_rules()):
+        if cat in (DONT_COUNT, MONEY_IN):
             return True
         v = self.rules["exclude"].get(cat)
         if v is True or v is False:
@@ -1072,7 +1069,7 @@ class Ledger:
         if t.get("synthetic") or float(t.get("spend") or 0) >= 0:
             return None
         flag = str(t.get("is_income") or "")
-        if flag == "0" or self.offset_of(t):
+        if flag == "0":
             return None
         who = self.payer_of(t) or "unset"
         if t.get("income"):
@@ -1126,41 +1123,6 @@ class Ledger:
         total = sum(by.values())
         found = any(r["kind"] == "deposit" for r in rows)   # no pay found yet: income isn't known, so neither is what's left
         return {"rows": rows, "by": by, "total": total, "spent": spent, "left": total - spent, "found": found}
-
-    # ---------- money that comes in for one cost and goes straight out to it (e.g. Durham) ----------
-    def offset_rules(self) -> list[dict]:
-        """Money that comes in for a cost and goes straight back out to pay it, so it's neither household income nor
-        household spending. Default: Durham, where Melissa's Zelles to Zuha pay the Devon Bank payment."""
-        r = self.rules.get("offsets")
-        if r is None:
-            r = [{"name": "Durham", "in": r"melissa", "out": r"devon\s*bank", "in_label": "Melissa's Zelles", "out_label": "Devon Bank payment"}]
-        return [dict(x, cat=f'{x["name"]} (pays for itself)') for x in r if x and x.get("name") and x.get("in") and x.get("out")]
-
-    def offset_of(self, t: dict) -> dict | None:
-        if t.get("synthetic") or t.get("cat_override") or not t.get("spend"):
-            return None
-        d = str(t.get("desc") or "")
-        for x in self.offset_rules():
-            try:
-                if re.search(x["in"] if t["spend"] < 0 else x["out"], d, re.I):
-                    return x
-            except re.error:
-                continue
-        return None
-
-    def offsets(self, m: str) -> list[dict]:
-        """For month m, each offset: what came in, what went out, and the difference."""
-        out = {}
-        for t in self.month_txns(m, with_deductions=False, split=False):
-            x = self.offset_of(t)
-            if not x:
-                continue
-            o = out.setdefault(x["name"], {**x, "in_amt": 0.0, "out_amt": 0.0, "rows": []})
-            o["in_amt" if t["spend"] < 0 else "out_amt"] += abs(float(t["spend"]))
-            o["rows"].append(t)
-        for o in out.values():
-            o["net"] = o["in_amt"] - o["out_amt"]
-        return list(out.values())
 
     def income_name(self, r: dict) -> str:
         """A short name for an income row, so the same income lines up month to month (like a budget line)."""
@@ -1219,7 +1181,7 @@ class Ledger:
         for t in self.month_txns(m, with_deductions=False, split=False):
             if t.get("synthetic") or float(t.get("spend") or 0) >= 0 or self.income_of(t):
                 continue
-            if self.is_loan(t) or self.contrib_of(t) or self.offset_of(t) or (self.payer_of(t) == "aneeq" and self.never_spending(t) == "Transfer"):
+            if self.is_loan(t) or self.contrib_of(t) or (self.payer_of(t) == "aneeq" and self.never_spending(t) == "Transfer"):
                 continue
             out.append(t)
         return out
