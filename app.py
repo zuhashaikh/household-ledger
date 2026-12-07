@@ -259,6 +259,8 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     if dups:
         duplicates_panel(m, dups)
 
+    income_lines_table(L, m)
+
     # ---- Budget lines: only lines with spending; click one to see its charges below
     lines = [ln for g in groups for ln in g["lines"]]
     active = [(g, ln) for g in groups for ln in g["lines"] if ln["charges"] or abs(ln["spent"]) >= .5 or ln.get("flag")]
@@ -975,6 +977,38 @@ def page_projects(L: Ledger):
             projects.append({"id": pid, "name": name.strip(), "items": [], "funding": []})
             save_config("projects", projects)
             st.rerun()
+
+
+def income_lines_table(L: Ledger, m: str):
+    """Income, one line per source, laid out like the budget lines: what came in against what usually does."""
+    lines = L.income_lines(m)
+    if not lines:
+        return
+    html('<div class="lg-h2">Income lines</div><p class="lg-note" style="margin:0 0 8px">What came in this month, by source, '
+         'against what usually does (the average of the last three months it came in). Wrong or missing? Fix it on the Income tab.</p>')
+    dot = {"zuha": "🟣", "aneeq": "🔵", "shared": "🟡"}
+
+    def status(x):
+        u, a = x["usual"], x["amount"]
+        if u is None:
+            return "New this month"
+        if a < .5:
+            return f"Not in yet · usually {ui.m(u)}"
+        if u >= 1 and abs(a - u) / u <= .05:
+            return "As usual"
+        return f"{ui.m(abs(a - u))} {'more' if a > u else 'less'} than usual"
+
+    df = pd.DataFrame([{"": dot.get(x["who"], "⚪"), "Line": x["name"] + (" (taken from pay)" if x["from_pay"] and "from" not in x["name"].lower() else ""),
+                        "Received": x["amount"], "Usual": ui.m(x["usual"]) if x["usual"] is not None else "–",
+                        "Vs usual": min(1.5, max(0.0, x["amount"] / x["usual"])) if x["usual"] else None,
+                        "Status": status(x), "Deposits": "from pay" if x["from_pay"] else str(len(x["rows"])),
+                        "Whose": PEOPLE.get(x["who"], "Not set")} for x in lines])
+    st.dataframe(df, hide_index=True, width="stretch",
+                 column_config={"": st.column_config.TextColumn(width=30),
+                                "Received": st.column_config.NumberColumn(format="dollar"),
+                                "Usual": st.column_config.TextColumn(width="small"),
+                                "Vs usual": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1.5, width="small"),
+                                "Status": st.column_config.TextColumn(width="large")})
 
 
 def page_settle(L: Ledger, m: str | None = None):

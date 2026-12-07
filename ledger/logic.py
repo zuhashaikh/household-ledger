@@ -1124,6 +1124,56 @@ class Ledger:
         found = any(r["kind"] == "deposit" for r in rows)   # no pay found yet: income isn't known, so neither is what's left
         return {"rows": rows, "by": by, "total": total, "spent": spent, "left": total - spent, "found": found}
 
+    def income_name(self, r: dict) -> str:
+        """A short name for an income row, so the same income lines up month to month (like a budget line)."""
+        t = r["t"]
+        if r["kind"] == "from pay":
+            return f'{t.get("desc") or "Taken from pay"}'
+        if t.get("income"):
+            return "Zuha's income, passed on by Aneeq"
+        src = self.income_source(t)
+        if src:
+            return src.get("label") or src["match"]
+        d = str(t.get("desc") or "")
+        if re.search(r"tax\s*ref|treas\s*310|irs\s*treas", d, re.I):
+            return "Tax refund"
+        if re.search(r"interest|dividend", d, re.I):
+            return "Interest"
+        words = [w for w in merchant_key(d).split() if w not in {
+            "dir", "dep", "direct", "deposit", "payroll", "payrll", "pay", "roll", "ppd", "id", "salary", "ach", "credit",
+            "co", "entry", "descr", "ref", "web", "online", "from", "des", "indn", "trn", "orig", "name"}]
+        name = " ".join(words[:3]).title()
+        return (name + (" pay" if INCOME_PAT.search(d) else "")) if name else "Other income"
+
+    def income_lines(self, m: str) -> list[dict]:
+        """This month's income, one line per source, with what usually comes in (the average over the last three
+        months it came in). Sources that came in recently but not yet this month are listed with $0."""
+        def lines_of(mo):
+            out = {}
+            for r in self.income(mo)["rows"]:
+                k = (self.income_name(r), r["who"])
+                x = out.setdefault(k, {"name": k[0], "who": k[1], "amount": 0.0, "rows": [], "from_pay": r["kind"] == "from pay"})
+                x["amount"] += r["amount"]
+                x["rows"].append(r)
+            return out
+        months = self.months()
+        prior = [mo for mo in months if mo < m][-3:]
+        past = [lines_of(mo) for mo in prior]
+        now = lines_of(m)
+        keys = list(now) + [k for p in past for k in p if k not in now]
+        out, seen = [], set()
+        for k in keys:
+            if k in seen:
+                continue
+            seen.add(k)
+            hist = [p[k]["amount"] for p in past if k in p]
+            x = now.get(k) or {"name": k[0], "who": k[1], "amount": 0.0, "rows": [],
+                               "from_pay": next(p[k]["from_pay"] for p in past if k in p)}
+            x["usual"] = sum(hist) / len(hist) if hist else None
+            x["months_seen"] = len(hist)
+            out.append(x)
+        return sorted(out, key=lambda x: (-x["amount"], x["name"]))
+
     def deposit_candidates(self, m: str) -> list[dict]:
         """Money that came in during month m and isn't counted as income, for ticking on by hand. Everything that came
         in is listed (with the reason it isn't counted), except money between you and the loan, which live on Settle up."""
