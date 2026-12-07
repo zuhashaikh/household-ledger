@@ -501,9 +501,11 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         elif ex and L.not_settle_rule(t) and not t.get("cat_override"):
             x = L.not_settle_rule(t)
             status = f"Not counted in Settle up: {ui.m(x['amount'])} from Aneeq" + (f" for {x['label']}" if x.get("label") else "")
-        elif t.get("loan"):
-            status = ("Loan: counted on Zuha's side only (this is Aneeq's account), not spending" if L.payer_of(t) == "aneeq"
-                      else f"Loan: {'Zuha lent Aneeq' if t['spend'] > 0 else 'Aneeq paid back'} {ui.m(abs(t['spend']), True)} · tracked under Settle up → Loan, not in the monthly dues")
+        elif L.is_loan(t):
+            his_side = L.payer_of(t) == "aneeq"
+            lent = (t["spend"] < 0) if his_side else (t["spend"] > 0)
+            status = (f"Loan: {'Zuha lent Aneeq' if lent else 'Aneeq paid back'} {ui.m(abs(t['spend']), True)} · tracked under Settle up → Loan, "
+                      "not in the monthly dues" + (" (counted once, from Zuha's copy of this transfer)" if his_side and t["id"] not in L._loan_map()["aneeq_only"] else ""))
         elif ex and t.get("income"):
             status = "Not spending: marked Zuha's income · doesn't pay down what Aneeq owes"
         elif ex and t.get("not_between"):
@@ -551,7 +553,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
                             "Amount": t["spend"], "Line": line_val,
                             "Who": (WHO_NAME.get(who, UNSET) if who else UNSET) if not (pj or cb or ex) else NO_ITEM,
                             "Item": t.get("proj_item") or NO_ITEM, "Apply to": APPLY_ALL,
-                            "What is this money?": (MONEY_LOAN if t.get("loan") else MONEY_INCOME if t.get("income") else MONEY_NOT if t.get("not_between")
+                            "What is this money?": (MONEY_LOAN if L.is_loan(t) else MONEY_INCOME if t.get("income") else MONEY_NOT if t.get("not_between")
                                                     else MONEY_BETWEEN if cb else NO_ITEM),
                             "Why": status, "Note": "; ".join(note)}})
     return out

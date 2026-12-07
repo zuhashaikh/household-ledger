@@ -544,7 +544,7 @@ class Ledger:
         return None
 
     def cat_of(self, t: dict) -> str:
-        if t.get("loan") and not t.get("synthetic"):
+        if self.is_loan(t):
             return "Transfer"  # a loan between you is never spending; it's tracked on its own (see loan())
         if not t.get("cat_override") and t.get("spend", 0) < 0 and not t.get("synthetic"):
             orig = self.refund_matches().get(t.get("id"))
@@ -586,7 +586,7 @@ class Ledger:
         from Aneeq = money coming INTO one of Zuha's accounts; from Zuha = money going OUT of one of her accounts.
         The same transfer on Aneeq's own account is ignored, so it's never counted twice, and a description
         match in the wrong direction (e.g. a payment that merely mentions Wells Fargo) doesn't count."""
-        if not t.get("spend") or t.get("loan") or t.get("not_between") or t.get("cat_override") == DONT_COUNT or (t.get("income") and not t.get("synthetic")):
+        if not t.get("spend") or self.is_loan(t) or t.get("not_between") or t.get("cat_override") == DONT_COUNT or (t.get("income") and not t.get("synthetic")):
             return None  # "Zuha's income" (e.g. a tax refund he passed on) is hers: it doesn't pay down what Aneeq owes
         if t.get("expected"):
             return {"from": t["expected"], "match": "expected"}
@@ -924,17 +924,58 @@ class Ledger:
                         "alloc": alloc, "skipped": s["skipped"]})
         return out
 
+    def _loan_map(self) -> dict:
+        """Which transfers are the loan. Either copy of a transfer can be marked Loan: the one on Zuha's account or
+        the one on Aneeq's. It's counted once, from Zuha's copy when there is one (same amount, opposite direction,
+        within 5 days); otherwise from Aneeq's copy."""
+        key = (id(self.txns), len(self.txns))
+        if getattr(self, "_loan_key", None) == key:
+            return self._loan
+        import datetime as _dt
+        day = lambda t: _dt.date.fromisoformat(str(t.get("date"))[:10]).toordinal()
+        real = [t for t in self.txns if not t.get("synthetic") and abs(float(t.get("spend") or 0)) >= .005 and t.get("date")]
+        hers = [t for t in real if self.payer_of(t) != "aneeq"]
+        his = [t for t in real if self.payer_of(t) == "aneeq"]
+
+        def twin(t, pool):
+            return next((x for x in pool if abs(abs(x["spend"]) - abs(t["spend"])) < .01 and (x["spend"] > 0) != (t["spend"] > 0)
+                         and abs(day(x) - day(t)) <= 5), None)
+        zuha_ids, aneeq_only, used = set(), [], set()
+        for t in hers:
+            if t.get("loan"):
+                zuha_ids.add(t["id"])
+        for a in his:
+            if not a.get("loan"):
+                continue
+            z = twin(a, [x for x in hers if x["id"] not in used])
+            if z:
+                zuha_ids.add(z["id"])
+                used.add(z["id"])
+            else:
+                aneeq_only.append(a)
+        self._loan, self._loan_key = {"zuha": zuha_ids, "aneeq_only": {t["id"] for t in aneeq_only}}, key
+        return self._loan
+
+    def is_loan(self, t: dict) -> bool:
+        if t.get("synthetic"):
+            return False
+        lm = self._loan_map()
+        rid = t.get("split_of") or t.get("catchup_of") or t.get("id")
+        return bool(t.get("loan")) or rid in lm["zuha"] or rid in lm["aneeq_only"]
+
     def loan(self) -> dict:
-        """Money Zuha lent Aneeq, kept apart from the monthly dues. Counted only on Zuha's accounts (like money
-        between you), so the same transfer on his account is never counted twice: money out of hers is lent,
-        money into hers is paid back."""
+        """Money Zuha lent Aneeq, kept apart from the monthly dues: each amount lent and paid back, and what's left."""
+        lm = self._loan_map()
         rows, bal = [], 0.0
         for t in sorted(self.txns, key=lambda t: (t.get("date", ""), t["id"])):
-            if not t.get("loan") or t.get("synthetic") or self.payer_of(t) == "aneeq" or not t.get("spend"):
+            if t["id"] in lm["zuha"]:
+                amt, side = float(t["spend"]), "zuha"           # out of Zuha's account = lent, into it = paid back
+            elif t["id"] in lm["aneeq_only"]:
+                amt, side = -float(t["spend"]), "aneeq"         # into Aneeq's account = lent, out of it = paid back
+            else:
                 continue
-            amt = float(t["spend"])
             bal += amt
-            rows.append({"t": t, "kind": "lent" if amt > 0 else "repaid", "amount": abs(amt), "balance": bal})
+            rows.append({"t": t, "kind": "lent" if amt > 0 else "repaid", "amount": abs(amt), "balance": bal, "side": side})
         lent = sum(r["amount"] for r in rows if r["kind"] == "lent")
         return {"rows": rows, "lent": lent, "repaid": lent - bal, "balance": bal}
 

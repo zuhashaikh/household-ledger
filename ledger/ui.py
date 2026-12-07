@@ -540,7 +540,7 @@ def loan_html(L: Ledger, ln: dict) -> str:
                 'Money between you), set <b>What is this money?</b> to Loan and Save. It then counts here and not in the monthly dues. '
                 'Mark his repayments the same way.</p>')
     trs = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(x["t"]["date"])}</td><td><b>{e(x["t"]["desc"])}</b>'
-                  f'<span class="why">{e(x["t"].get("account", ""))}</span></td>'
+                  f'<span class="why">{e(x["t"].get("account", ""))}{" · Aneeq&#39;s copy (Zuha&#39;s isn&#39;t in the ledger)" if x["side"] == "aneeq" else ""}</span></td>'
                   f'<td>{"Zuha lent" if x["kind"] == "lent" else "Aneeq paid back"}</td>'
                   f'<td class="r num">{("+" if x["kind"] == "lent" else "−") + m(x["amount"], True)}</td>'
                   f'<td class="r num"><b>{m(x["balance"], True)}</b></td></tr>' for x in reversed(ln["rows"]))
