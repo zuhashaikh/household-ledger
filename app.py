@@ -39,7 +39,7 @@ PAID_NAME = {"zuha": "🟣 Zuha", "aneeq": "🔵 Aneeq", "shared": "🟡 Joint"}
 UNSET, NO_ITEM, NO_LINE = "⚪ Not set", "—", "—"
 # "Apply to" choices for an edit, and "What is this money?" choices for transfers.
 APPLY_ALL, APPLY_ONE = "Every charge from this merchant", "Just this charge"
-MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT = "Money between you", "Zuha's income", "Not between us"
+MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT = "Money between you", "Zuha's tax refund", "Not between us"
 MONEY_LOAN = "Loan (Zuha to Aneeq, or him paying it back)"
 PAYER_OPTS = {"": None, "Zuha (Chase)": "zuha", "Aneeq (Wells Fargo)": "aneeq", "Joint": "shared"}
 
@@ -555,7 +555,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
                       "Add that card's statements, or set a Line to count the payment as spending (🚫 Don't count to dismiss).")
         elif cb:
             to = "Zuha" if cb["from"] == "aneeq" else "Aneeq"
-            status = f"Money {PEOPLE[cb['from']]} sent {to}" + (f" for {pj['name']}" if pj else f" for {t['for_line']}" if t.get("for_line") else "") + " · counted in Settle up" + (" · Zuha's income" if t.get("income") else "")
+            status = f"Money {PEOPLE[cb['from']]} sent {to}" + (f" for {pj['name']}" if pj else f" for {t['for_line']}" if t.get("for_line") else "") + " · counted in Settle up" + (" · Zuha's tax refund" if t.get("income") else "")
         elif pj:
             status = f"Big expense: {pj['name']}"
         elif sp and L.hand_split(t):
@@ -574,7 +574,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
             status = ("Money in, not sorted yet: it doesn't lower spending until you say what it is. A refund? Set its Line. "
                       "Pay or other income? Tick it on the Income tab. Neither? 🚫 Don't count.")
         elif ex and t.get("income"):
-            status = "Not spending: marked Zuha's income · doesn't pay down what Aneeq owes"
+            status = "Zuha's tax refund, passed on by Aneeq · counted on the Income tab · doesn't pay down what Aneeq owes"
         elif ex and t.get("not_between"):
             status = "Not spending: marked Not between us" + (f" ({c})" if c else "") + " · set What is this money? to Money between you to count it in Settle up"
         elif ex and L.never_spending(t) and not t.get("cat_override"):
@@ -677,7 +677,7 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
                                                           "too, from this month on. Just this charge: only this row changes."),
         "What is this money?": st.column_config.SelectboxColumn(
             options=[NO_ITEM, MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT, MONEY_LOAN], width="medium",
-            help="Money between you counts in Settle up. Zuha's income (e.g. a tax refund Aneeq passed on) and Not between us "
+            help="Money between you counts in Settle up. Zuha's tax refund (her refund that Aneeq passed on) and Not between us "
                  "(e.g. a payment that just mentions Wells Fargo) never count in Settle up. Loan: money Zuha lent Aneeq, or him "
                  "paying it back; tracked on its own on Settle up, not in the monthly dues."),
         "Why": st.column_config.TextColumn(disabled=True, width="large", help="Why this charge is here and who it counts toward"),
@@ -1121,7 +1121,7 @@ def page_income(L: Ledger, m: str | None):
              + " · ".join(f'{ui.e(r["t"]["desc"])} {ui.m(r["amount"])}' for r in pay) + '. Change this under Rules → Taken from pay.</p>')
 
 
-KIND_LABEL = {"dues": "Monthly dues", "loan": "Loan", "income": "Zuha's income", "not": "Not between us"}
+KIND_LABEL = {"dues": "Monthly dues", "loan": "Loan", "income": "Zuha's tax refund", "not": "Not between us"}
 
 
 def between_tools(L: Ledger, m: str | None):
@@ -1130,7 +1130,7 @@ def between_tools(L: Ledger, m: str | None):
         return
     html(f'<div class="lg-h2">Money between you, {ui.e(month_label(m))}</div>'
          '<p class="lg-note" style="margin:0 0 8px">Every transfer between your accounts and his this month. Set <b>Counts as</b> and Save:'
-         ' <b>Monthly dues</b> pays or adds to his dues · <b>Loan</b> goes to the loan above, not the dues · <b>Zuha&#39;s income</b> is hers '
+         ' <b>Monthly dues</b> pays or adds to his dues · <b>Loan</b> goes to the loan above, not the dues · <b>Zuha&#39;s tax refund</b> is hers '
          'and doesn&#39;t pay his dues · <b>Not between us</b> isn&#39;t money between you at all.</p>')
     rows = L.between_rows(m)
     if rows:
@@ -1523,7 +1523,7 @@ def rules_summary(L: Ledger) -> str:
                 for x in L.expected_transfers()]
     between += [f'A transfer from {e(PEOPLE.get(x.get("from") or "aneeq", "Aneeq"))} of <b>{m(float(x["amount"]))}</b>'
                 + (f' ({e(x["label"])})' if x.get("label") else "") + ' never counts in Settle up.' for x in L.not_settle_amounts()]
-    between += ['Money marked <b>Zuha&#39;s income</b> or <b>Not between us</b> never counts in Settle up.',
+    between += ['Money marked <b>Zuha&#39;s tax refund</b> or <b>Not between us</b> never counts in Settle up.',
                 'Money Aneeq sends pays, in order: anything owed from earlier months, Regulars, his half of Extras and big '
                 'expenses, other charges, then money Zuha sent him. Beyond that it covers more of that month&#39;s Extras, '
                 'then Extras Zuha paid in earlier months while the big-ticket fund is short. Anything left is credit for next month.']

@@ -199,7 +199,7 @@ def summary(L: Ledger, mo: str) -> str:
         if sent[other[who]] >= .5:
             bits.append(f'− {m(sent[other[who]])} from {PEOPLE[other[who]]}' + (" (expected)" if other[who] == "aneeq" and exp_amt >= .5 else ""))
         if who == "zuha" and income >= .5:
-            bits.append(f'(plus {m(income)} of her income passed on by Aneeq, not counted here)')
+            bits.append(f'(plus {m(income)} of her tax refund passed on by Aneeq, not counted here)')
         return (f'<div><span class="lg-eyebrow" title="What {name} paid, after money sent between you"><span class="dot d-{who}"></span>{name} carried, after transfers</span>'
                 f'<span class="big num">{m(carried[who])}</span><span class="lg-muted num" style="font-size:13px">{" ".join(bits)}</span></div>')
     hh = sum(res["paid"].values())
@@ -489,7 +489,7 @@ def settle(L: Ledger, mo: str | None = None, parts: bool = False):
            'other charges → money Zuha sent him.</li>'
            '<li>Anything beyond that pays more of that month&#39;s Extras, then Extras Zuha paid in earlier months while the big-ticket fund is short.</li>'
            '<li>Whatever is left is credit toward next month.</li>'
-           '<li>Money marked Zuha&#39;s income or Not between us, and the amounts listed on the Rules tab, never count here.</li></ol></details>')
+           '<li>Money marked Zuha&#39;s tax refund or Not between us, and the amounts listed on the Rules tab, never count here.</li></ol></details>')
     detail = ('<details class="how" style="max-width:none"><summary>Show the full math for every month</summary>'
               '<div class="lg-scroll" style="margin-top:8px"><table class="lg-table"><thead><tr><th>Month</th><th class="r">Start of month</th>'
               '<th class="r">His share Zuha paid</th><th class="r">Zuha sent him</th><th class="r">Support he paid beyond his dues → credit</th><th class="r">Due this month</th>'
@@ -642,12 +642,12 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
     tx = L.transfers(r["month"])
     DIR_LABEL = {"aneeq": '<span class="dot d-aneeq"></span>Aneeq to Zuha', "zuha": '<span class="dot d-zuha"></span>Zuha to Aneeq'}
     tx_rows = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(t["date"])}</td><td><b>{e(t["desc"])}</b><span class="why">{e(t.get("account", ""))}</span></td>'
-                      f'<td>{DIR_LABEL[t["dir"]]}{" · Zuha&#39;s income" if t.get("income") else ""}{" <span class=\'pill exp\'>expected</span>" if t.get("expected") else ""}</td>'
+                      f'<td>{DIR_LABEL[t["dir"]]}{" · Zuha&#39;s tax refund" if t.get("income") else ""}{" <span class=\'pill exp\'>expected</span>" if t.get("expected") else ""}</td>'
                       f'<td class="r num">{m(abs(t["spend"]), True)}</td></tr>' for t in sorted(tx, key=lambda t: t["date"]))
     tx_html = (f'<div class="lg-eyebrow" style="margin:14px 0 6px">Money counted between you in {e(month_label(r["month"]))}</div>'
                f'<div class="lg-scroll"><table class="lg-table"><tbody>{tx_rows}</tbody></table></div>'
                '<p class="lg-note">If something here isn&#39;t really money between you, change <b>Counts as</b> for it in the Money between you table above '
-               '(Zuha&#39;s income, Loan, or Not between us).</p>') if tx_rows else ""
+               '(Zuha&#39;s tax refund, Loan, or Not between us).</p>') if tx_rows else ""
     return (f'<div class="lg-h2">Where Aneeq&#39;s money went, {e(month_label(r["month"]))}</div>'
             f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays the rows below in order, top to bottom. '
             f'Only what&#39;s left after the last row is credit for next month.{ab}</p>'

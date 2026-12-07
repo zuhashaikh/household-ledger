@@ -1149,7 +1149,7 @@ class Ledger:
         if r["kind"] == "from pay":
             return f'{t.get("desc") or "Taken from pay"}'
         if t.get("income"):
-            return "Zuha's income, passed on by Aneeq"
+            return "Tax refund (Zuha's, passed on by Aneeq)"
         src = self.income_source(t)
         if src:
             return src.get("label") or src["match"]
