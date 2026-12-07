@@ -1095,7 +1095,8 @@ def page_income(L: Ledger, m: str | None):
                         new_src.append({"match": r"\s*".join(re.escape(w) for w in key.split()), "label": key})
             if new_src:
                 rules = fresh()[1].rules
-                rules["income_sources"] = [*L.income_sources(), *new_src]
+                rules["income_sources"] = [*(rules.get("income_sources") or []), *new_src]
+                rules["income_sources_off"] = [k for k in (rules.get("income_sources_off") or []) if k not in {x["match"] for x in new_src}]
                 save_config("rules", rules)
             if changes:
                 update_txns(changes)
@@ -1113,7 +1114,8 @@ def page_income(L: Ledger, m: str | None):
                 c1.markdown(f"**{x.get('label') or x['match']}**")
                 if c2.button("Forget", key=f"src-rm-{j}"):
                     rules = fresh()[1].rules
-                    rules["income_sources"] = [y for k, y in enumerate(L.income_sources()) if k != j]
+                    rules["income_sources"] = [y for y in (rules.get("income_sources") or []) if y.get("match") != x["match"]]
+                    rules["income_sources_off"] = sorted(set(rules.get("income_sources_off") or []) | {x["match"]})
                     save_config("rules", rules)
                     st.rerun()
     pay = [r for r in inc["rows"] if r["kind"] == "from pay"]

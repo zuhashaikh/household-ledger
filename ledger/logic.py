@@ -49,6 +49,9 @@ OLD_CARD_PAYMENT = re.compile(r"payment\s*-?\s*thank\s*you|thank\s*you\s*-?\s*pa
 # Money coming in from outside the household: pay, tax refunds, interest.
 INCOME_PAT = re.compile(r"payroll|payrll|\bdir(ect)?\.?\s*dep|direct\s*deposit|salary|\badp\b|gusto|paychex|\bpay\s*roll|"
                         r"tax\s*ref|treas\s*310|irs\s*treas|interest\s*(paid|payment|earned)|dividend", re.I)
+# Payers whose money in is always income, out of the box. Forget one on the Income tab to turn it off.
+BUILTIN_INCOME = [{"match": r"\bremote\b(?!\s*online\s*dep)", "label": "Remote (Zuha's pay)"},
+                  {"match": r"\bmelissa\b", "label": "Melissa (Durham rent)"}]
 DEFAULT_EXCLUDE = re.compile(r"transfer|credit card payment|payment|paycheck|income|deposit|refund reversal", re.I)
 
 
@@ -1026,12 +1029,12 @@ class Ledger:
 
     # ---------- income ----------
     def income_sources(self) -> list[dict]:
-        """Payers whose deposits are always income, as regular expressions on the description. Default: Zuha's pay from
-        Remote (but not a Chase "remote online deposit", which is a mobile check deposit)."""
-        r = self.rules.get("income_sources")
-        if r is None:
-            r = [{"match": r"\bremote\b(?!\s*online\s*dep)", "label": "Remote (Zuha's pay)"}]
-        return [x for x in r if x and x.get("match")]
+        """Payers whose deposits are always income, as regular expressions on the description. Built in: Zuha's pay from
+        Remote (but not a Chase "remote online deposit", which is a mobile check deposit) and Melissa's Durham rent."""
+        saved = [x for x in (self.rules.get("income_sources") or []) if x and x.get("match")]
+        off = set(self.rules.get("income_sources_off") or [])   # built-in payers you chose to forget
+        have = {x["match"] for x in saved}
+        return saved + [x for x in BUILTIN_INCOME if x["match"] not in have and x["match"] not in off]
 
     def income_source(self, t: dict) -> dict | None:
         d = str(t.get("desc") or "")
