@@ -233,10 +233,7 @@ def close_month_toggle(L: Ledger, m: str, key: str):
 def page_month(L: Ledger, m: str, person: str = "zuha"):
     """This month: totals and the month at a glance, what needs a look, budget lines with spending, then one list of charges."""
     html(f'<div class="lg-month">{ui.e(month_label(m))}</div>')
-    html(ui.summary(L, m))
-    html(ui.income_strip(L, m))
-    html(ui.big_lifts(L, m, compact=True))
-    html(ui.budget_cards(L, m))
+    html(ui.top3(L, m))
     groups = ui.line_groups(L, m)
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
     attention = lambda r: r["flags"]["nib"] or not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"])

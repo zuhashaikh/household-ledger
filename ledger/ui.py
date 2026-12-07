@@ -134,6 +134,45 @@ def header(person: str, title: str = "Gherbaar - Zuha & Aneeq", sync: tuple[str,
             f'{sync_html}</div>')
 
 
+def top3(L: Ledger, mo: str) -> str:
+    """The three numbers at the top of This month: household spent, income, and where Aneeq and Zuha stand."""
+    res = L.compute(mo)
+    owed, change = L.owed_through(mo)
+    mon = e(month_label(mo).split()[0])
+    st_ = res["settle"]
+    passed = st_.get("income_to_zuha", 0.0)
+    sent = {"zuha": st_["zuha_to_aneeq"], "aneeq": st_["aneeq_to_zuha"] - passed}
+    joint = res["paid"].get("shared", 0.0) / 2
+    paid = {w: res["paid"][w] + joint for w in ("zuha", "aneeq")}
+    carried = {"zuha": max(0.0, paid["zuha"] - sent["aneeq"] + sent["zuha"]), "aneeq": max(0.0, paid["aneeq"] - sent["zuha"] + sent["aneeq"])}
+    tot = carried["zuha"] + carried["aneeq"]
+    zp = carried["zuha"] / tot if tot else 0
+    hh = sum(res["paid"].values())
+    small = lambda x: f'<span class="lg-muted num" style="font-size:13px">{x}</span>'
+    spent = (f'<div><span class="lg-eyebrow">Household spent in {mon}</span><span class="big num">{m(hh)}</span>'
+             + (f'<div class="bar" style="margin-top:6px"><span class="s-zuha" style="left:0;width:{zp * 100:.1f}%"></span>'
+                f'<span class="s-aneeq" style="left:{zp * 100:.1f}%;width:{(1 - zp) * 100:.1f}%"></span></div>'
+                + small(f'<span class="dot d-zuha"></span>Zuha carried {m(carried["zuha"])} · <span class="dot d-aneeq"></span>Aneeq {m(carried["aneeq"])}, after transfers')
+                if tot else "") + '</div>')
+    inc = L.income(mo)
+    if inc["found"]:
+        by = " · ".join(f'<span class="dot d-{w}"></span>{PEOPLE[w]} {m(inc["by"][w])}' for w in ("zuha", "aneeq") if abs(inc["by"][w]) >= .5)
+        left = inc["left"]
+        income = (f'<div><span class="lg-eyebrow">Income in {mon}</span><span class="big num">{m(inc["total"])}</span>'
+                  + small(by) + f'<span class="num" style="display:block;margin-top:6px;font-size:14px;color:var(--{"good" if left >= 0 else "bad"})">'
+                  f'<b>{m(abs(left))}</b> {"left after spending" if left >= 0 else "more spent than came in"}</span></div>')
+    else:
+        income = (f'<div><span class="lg-eyebrow">Income in {mon}</span><span class="big num lg-muted">–</span>'
+                  + small("No paycheck found yet. If one came in, tick it on the Income tab.") + '</div>')
+    if owed > -1:
+        owes = f'<div><span class="lg-eyebrow">Aneeq owes Zuha</span><span class="big num" style="color:var(--zuha)">{m(owed if owed >= 1 else 0)}</span>'
+    else:
+        owes = f'<div><span class="lg-eyebrow">Aneeq&#39;s credit</span><span class="big num" style="color:var(--aneeq)">{m(-owed)}</span>'
+    owes += small(("counts toward his next dues · " if owed <= -1 else "") + f'through {mon}'
+                  + (f' · {"+" if change > 0 else "−"}{m(abs(change))} this month' if abs(change) >= 1 else "") + ' · details on Settle up') + '</div>'
+    return f'<div class="lg-summary" style="grid-template-columns:repeat(3,minmax(0,1fr))">{spent}{income}{owes}</div>'
+
+
 def summary(L: Ledger, mo: str) -> str:
     res = L.compute(mo)
     owed, change = L.owed_through(mo)
