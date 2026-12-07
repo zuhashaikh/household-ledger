@@ -773,7 +773,7 @@ class Ledger:
             if p and pay:
                 settle["net"] += share(pay, t["spend"]) - share(p, t["spend"])
                 if abs(share(pay, t["spend"]) - share(p, t["spend"])) >= .005:
-                    owner = {"zuha": "Zuha's", "aneeq": "Aneeq's", "shared": "shared"}.get(p, p)
+                    owner = {"zuha": "on Zuha's name, support she covers for him", "aneeq": "Aneeq's line", "shared": "shared, half each"}.get(p, p)
                     settle["items"].append({"label": c, "delta": share(pay, t["spend"]) - share(p, t["spend"]), "t": t,
                                             "how": f"{PEOPLE.get(pay, pay)} paid · {owner}"})
                 settle["by"][self.section_of(c)] += share(pay, t["spend"]) - share(p, t["spend"])
@@ -874,8 +874,9 @@ class Ledger:
         (he simply paid more than half of them; x2_pct says how much), up to all of what Zuha paid there. Then, while
         the Extras II fund is in deficit, toward Extras II Zuha paid in earlier months that he hasn't covered (up to the
         deficit). Only what's left after that is credit for next month.
-        If he paid for more of Zuha's share than she did of his (his extra spending), that covers his other dues
-        first; any of it left over is absorbed, since Zuha never owes him.
+        If he paid more toward Zuha's side than she paid of his (her half of shared lines, and the lines she covers
+        to support him), that covers his dues first, including anything owed from earlier months; whatever is left
+        becomes credit toward next month's dues (support_credit). Zuha never owes him money: it's only credit.
         running > 0: he owes Zuha. running < 0: he has credit."""
         fund_end = {r["month"]: r["balance"] for r in self.fund()["rows"]}
         pool = 0.0   # Extras II Zuha paid in earlier months that Aneeq hasn't covered
@@ -889,7 +890,7 @@ class Ledger:
             alloc = []
             for key, label in self.SETTLE_ORDER:
                 due = dues.get(key, 0.0)
-                from_spend = min(due, spend_extra) if key != "carried" else 0.0   # his own extra spending can't pay old balances
+                from_spend = min(due, spend_extra)
                 spend_extra -= from_spend
                 from_cash = min(due - from_spend, cash)
                 cash -= from_cash
@@ -910,12 +911,14 @@ class Ledger:
             pool += max(0.0, total - his_x2)
             unpaid = sum(a["unpaid"] for a in alloc)
             start = bal
-            bal = unpaid if unpaid > 0.005 else (-cash if cash > 0.005 else 0.0)
+            support_credit = spend_extra   # what he paid toward Zuha's side beyond his dues: credit for next month
+            credit = cash + support_credit
+            bal = unpaid if unpaid > 0.005 else (-credit if credit > 0.005 else 0.0)
             due_month = sum(max(0.0, v) for v in by.values()) + s["zuha_to_aneeq"]
             out.append({"month": m, "gross": s["net"] + s["aneeq_to_zuha"] - s["zuha_to_aneeq"],
                         "he_sent": s["aneeq_to_zuha"], "you_sent": s["zuha_to_aneeq"],
                         "due": max(0.0, s["net"] + s["aneeq_to_zuha"]), "due_by_section": due_month,
-                        "net": bal - start, "absorbed": spend_extra, "start": start, "running": bal,
+                        "net": bal - start, "absorbed": 0.0, "support_credit": support_credit, "cash_credit": cash, "start": start, "running": bal,
                         "x2_total": total, "x2_his": his_x2, "x2_extra": extra_x2, "x2_pct": x2_pct,
                         "x2_deficit": deficit, "x2_to_deficit": to_deficit, "x2_pool": pool,
                         "alloc": alloc, "skipped": s["skipped"]})

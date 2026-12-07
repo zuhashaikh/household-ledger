@@ -408,7 +408,7 @@ def settle(L: Ledger, mo: str | None = None) -> str:
         skipped = f'<span class="why">{m(r["skipped"])} not assigned</span>' if r["skipped"] >= 1 else ""
         you = ("+" + m(r["you_sent"])) if r["you_sent"] >= .5 else "–"
         he = ("−" + m(r["he_sent"])) if r["he_sent"] >= .5 else "–"
-        absorbed = f'<span class="lg-muted">{m(r["absorbed"])}</span>' if r["absorbed"] >= 1 else "–"
+        absorbed = f'<span style="color:var(--aneeq)">{m(r["support_credit"])}</span>' if r["support_credit"] >= 1 else "–"
         pct = f'{m(r["x2_his"])} of {m(r["x2_total"])}' if r["x2_total"] >= 1 else "–"
         body_rows.append(f'<tr><td><b>{e(month_label(r["month"]))}</b>{skipped}</td><td class="r num">{bal(r["start"])}</td>'
                          f'<td class="r num">{m(r["gross"])}</td><td class="r num">{you}</td><td class="r num">{absorbed}</td>'
@@ -423,23 +423,27 @@ def settle(L: Ledger, mo: str | None = None) -> str:
         share_note = []
         if r["you_sent"] >= .5:
             share_note.append(f'incl. {m(r["you_sent"])} Zuha sent him')
-        if r["absorbed"] >= 1:
-            share_note.append(f'less {m(r["absorbed"])} he paid for Zuha')
+        if r["support_credit"] >= 1:
+            share_note.append(f'{m(r["support_credit"])} he paid toward Zuha&#39;s side beyond his dues, carried as credit')
         extra = r.get("x2_extra", 0) + r.get("x2_to_deficit", 0)
         sent_note = (f'<span class="why"><span class="pill exp">expected</span> {m(exp)} not in the bank feed yet</span>' if exp >= .5 else "") + \
                     (f'<span class="why">{m(extra)} went to more than his half of Extras</span>' if extra >= .5 else "")
         simple.append(f'<tr><td><b>{e(month_label(r["month"]))}</b></td><td class="r num">{bal(r["start"])}</td>'
-                      f'<td class="r num">{m(r["due"])}' + (f'<span class="why">{e(", ".join(share_note))}</span>' if share_note else "") + '</td>'
+                      f'<td class="r num">{m(r["due"])}' + (f'<span class="why">{", ".join(share_note)}</span>' if share_note else "") + '</td>'
                       f'<td class="r num">{m(r["he_sent"]) if r["he_sent"] >= .5 else "–"}{sent_note}</td>'
                       f'<td class="r num">{bal(r["running"])}</td></tr>')
     simple_html = ('<div class="lg-scroll" style="margin-top:12px"><table class="lg-table"><thead><tr><th>Month</th>'
                    '<th class="r">From last month</th><th class="r">His share this month</th><th class="r">He sent</th>'
                    f'<th class="r">End of month</th></tr></thead><tbody>{"".join(simple)}</tbody></table></div>'
                    '<p class="lg-note">His share = his lines, his half of Extras and big expenses that Zuha paid, and money Zuha sent him. '
-                   'End of month = from last month + his share − what he sent (leaving out any part that paid more than his half of Extras).</p>')
+                   'End of month = from last month + his share − what he sent − what he paid toward Zuha&#39;s side (leaving out any part of '
+                   'what he sent that paid more than his half of Extras).</p>')
     how = ('<details class="how"><summary>How this is worked out</summary><ol class="lg-rules" style="margin-top:6px">'
            '<li><b>His share each month</b>: Aneeq&#39;s lines, his half of Extras and big expenses that Zuha paid, plus money Zuha sent him.</li>'
-           '<li>If he paid for more of Zuha&#39;s share than she paid of his, that extra comes off his Regulars that month (Zuha never owes him).</li>'
+           '<li><b>Zuha&#39;s side</b> is her half of shared lines plus the lines on her name. Some of those are really Aneeq&#39;s '
+           'responsibility that Zuha has taken on to support him. When he pays any of them himself, that comes off his dues: first this '
+           'month&#39;s, then anything owed from earlier months. Whatever is left is carried as <b>credit toward next month&#39;s dues</b>. '
+           'Zuha never owes him money; it only ever becomes credit.</li>'
            '<li><b>Money he sends</b> pays, in order: anything owed from earlier months → Regulars → his half of Extras and big expenses → '
            'other charges → money Zuha sent him.</li>'
            '<li>Anything beyond that pays more of that month&#39;s Extras, then Extras Zuha paid in earlier months while the big-ticket fund is short.</li>'
@@ -447,7 +451,7 @@ def settle(L: Ledger, mo: str | None = None) -> str:
            '<li>Money marked Zuha&#39;s income or Not between us, and the amounts listed on the Rules tab, never count here.</li></ol></details>')
     detail = ('<details class="how" style="max-width:none"><summary>Show the full math for every month</summary>'
               '<div class="lg-scroll" style="margin-top:8px"><table class="lg-table"><thead><tr><th>Month</th><th class="r">Start of month</th>'
-              '<th class="r">His share Zuha paid</th><th class="r">Zuha sent him</th><th class="r">His extra, absorbed</th><th class="r">Due this month</th>'
+              '<th class="r">His share Zuha paid</th><th class="r">Zuha sent him</th><th class="r">Support he paid beyond his dues → credit</th><th class="r">Due this month</th>'
               '<th class="r">He sent</th><th class="r">Extras he covered</th><th class="r">End of month</th></tr></thead>'
               f'<tbody>{body}</tbody></table></div></details>')
     ln = L.loan()
@@ -495,15 +499,12 @@ def dues_math(L: Ledger, rows: list, mo: str | None) -> str:
                    f'<td class="r num">{m(-g["minus"], True) if g["minus"] <= -.005 else "–"}</td>'
                    f'<td class="r num"><b>{sign(net)}</b></td></tr>')
     spend_net = sum(it["delta"] for it in s["items"])
-    lines = [("His share of what Zuha paid, less Zuha&#39;s share of what he paid", spend_net, "the lines above")]
+    lines = [("His share of what Zuha paid, less what he paid toward Zuha&#39;s side", spend_net, "the lines above")]
     if s["zuha_to_aneeq"] >= .005:
         lines.append(("Money Zuha sent him", s["zuha_to_aneeq"], "counts as owed back"))
     if s["aneeq_to_zuha"] >= .005:
         lines.append(("Money Aneeq sent Zuha", -s["aneeq_to_zuha"], "pays his dues"))
     lines.append(("From last month", r["start"], "owed" if r["start"] >= 0 else "credit he had"))
-    if r["absorbed"] >= .005:
-        lines.append(("His extra spending on Zuha&#39;s share, not paid back", r["absorbed"],
-                      "Zuha never owes him: what he paid for her beyond his own dues this month is dropped, not carried as credit"))
     extra = r["x2_extra"] + r["x2_to_deficit"]
     if extra >= .005:
         lines.append(("Money he sent that went to more than his half of Extras", extra,
@@ -517,15 +518,19 @@ def dues_math(L: Ledger, rows: list, mo: str | None) -> str:
     skipped = (f'<p class="lg-note">{m(s["skipped"])} of charges this month have no person or no payer yet, so they don&#39;t count here. '
                'Fix them on This month.</p>') if s["skipped"] >= 1 else ""
     table = (f'<div class="lg-scroll"><table class="lg-table"><thead><tr><th>Line or big expense</th><th class="r">Zuha paid his share</th>'
-             f'<th class="r">Aneeq paid Zuha&#39;s share</th><th class="r">Adds to his dues</th></tr></thead><tbody>'
+             f'<th class="r">Aneeq paid toward Zuha&#39;s side</th><th class="r">Adds to his dues</th></tr></thead><tbody>'
              + ("".join(trs) or '<tr><td colspan=4 class=lg-muted>Neither of you paid the other&#39;s share of anything this month.</td></tr>')
              + '</tbody></table></div>')
+    sup = (f'<p class="lg-note">That includes {m(r["support_credit"], True)} Aneeq paid toward Zuha&#39;s side beyond what he owed, '
+           'carried as credit toward next month&#39;s dues.</p>') if r["support_credit"] >= .5 else ""
     return (f'<div class="lg-h2">How {e(mon)}&#39;s dues add up</div>'
-            '<p class="lg-note" style="margin:0 0 8px">Every charge where one of you paid for the other&#39;s share. A shared line counts half; '
-            'a line that belongs to one person counts in full; big expenses use their split. Open a line to see its charges.</p>'
+            '<p class="lg-note" style="margin:0 0 8px">Every charge where one of you paid for the other&#39;s side. A shared line counts half; '
+            'a line on one person&#39;s name counts in full; big expenses use their split. <b>Zuha&#39;s side</b> includes lines she has taken '
+            'on to support Aneeq although they&#39;re really his: when he pays one himself, it comes off his dues, and anything beyond them '
+            'is credit toward next month. Open a line to see its charges.</p>'
             + table +
             '<div class="lg-scroll" style="margin-top:10px"><table class="lg-table"><tbody>' + calc +
-            f'<tr class="tot"><td><b>End of {e(mon)}</b></td><td class="r num">{end}</td></tr></tbody></table></div>' + skipped)
+            f'<tr class="tot"><td><b>End of {e(mon)}</b></td><td class="r num">{end}</td></tr></tbody></table></div>' + sup + skipped)
 
 
 def loan_html(L: Ledger, ln: dict) -> str:
@@ -581,17 +586,18 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
                 + (f' <span class="lg-muted">(his half, {m(half, True)}, plus {m(more, True)} of yours)</span>' if more >= .5 else
                    (f' <span class="lg-muted">(his half is {m(half, True)})</span>' if r["x2_his"] < half - .5 else ' <span class="lg-muted">(his half)</span>')))
     sent = f'He sent {m(r["he_sent"], True)}' + (f' and had {m(-r["start"], True)} credit from earlier' if r["start"] <= -1 else "")
-    ab = f' {m(r["absorbed"], True)} of his own extra spending was absorbed.' if r["absorbed"] >= 1 else ""
+    ab = (f' He also paid {m(r["support_credit"], True)} toward Zuha&#39;s side beyond his dues; that is carried as credit toward next month.'
+          if r["support_credit"] >= 1 else "")
     his_for_her = [t for t in L.month_txns(r["month"], with_deductions=False)
                    if L.payer_of(t) == "aneeq" and not L.contrib_of(t) and not L.proj_of(t)
                    and not L.is_excluded(L.cat_of(t)) and L.resolve(t)[0] in ("zuha", "shared")]
     hf_rows = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(t["date"])}</td><td><b>{e(t["desc"])}</b><span class="why">{e(t.get("account", ""))}</span></td>'
-                      f'<td>{e(L.cat_of(t))} · {"Zuha" if L.resolve(t)[0] == "zuha" else "shared, Zuha&#39;s half"}</td>'
+                      f'<td>{e(L.cat_of(t))} · {"on Zuha&#39;s name, support she covers for him" if L.resolve(t)[0] == "zuha" else "shared, Zuha&#39;s half"}</td>'
                       f'<td class="r num">{m(t["spend"] if L.resolve(t)[0] == "zuha" else t["spend"] / 2, True)}</td></tr>'
                       for t in sorted(his_for_her, key=lambda t: t["date"]))
-    hf_html = (f'<div class="lg-eyebrow" style="margin:14px 0 6px">Aneeq paid for Zuha&#39;s share in {e(month_label(r["month"]))}</div>'
+    hf_html = (f'<div class="lg-eyebrow" style="margin:14px 0 6px">Aneeq paid toward Zuha&#39;s side in {e(month_label(r["month"]))}</div>'
                f'<div class="lg-scroll"><table class="lg-table"><tbody>{hf_rows}</tbody></table></div>'
-               '<p class="lg-note">These count in the “Covered by his own spending” column above: they reduce what he owes.</p>') if hf_rows else ""
+               '<p class="lg-note">These count in the “Covered by what he paid toward Zuha&#39;s side” column above. Anything beyond his dues is credit toward next month.</p>') if hf_rows else ""
     tx = L.transfers(r["month"])
     DIR_LABEL = {"aneeq": '<span class="dot d-aneeq"></span>Aneeq to Zuha', "zuha": '<span class="dot d-zuha"></span>Zuha to Aneeq'}
     tx_rows = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(t["date"])}</td><td><b>{e(t["desc"])}</b><span class="why">{e(t.get("account", ""))}</span></td>'
@@ -605,7 +611,7 @@ def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:
             f'<p class="lg-note" style="margin:0 0 8px">{sent}. It pays the rows below in order, top to bottom. '
             f'Only what&#39;s left after the last row is credit for next month.{ab}</p>'
             '<div class="lg-scroll"><table class="lg-table"><thead><tr><th>In order</th><th class="r">He owed</th>'
-            '<th class="r">Covered by his own spending</th><th class="r">Paid from money he sent</th><th class="r">Still owed</th></tr></thead>'
+            '<th class="r">Covered by what he paid toward Zuha&#39;s side</th><th class="r">Paid from money he sent</th><th class="r">Still owed</th></tr></thead>'
             f'<tbody>{"".join(trs) or "<tr><td colspan=5 class=lg-muted>Nothing owed this month.</td></tr>"}'
             f'<tr class="tot"><td colspan="5">{end}</td></tr></tbody></table></div>' + hf_html + tx_html)
 
