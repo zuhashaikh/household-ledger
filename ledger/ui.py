@@ -912,7 +912,12 @@ def fund_planner(L: Ledger, mo: str | None = None) -> str:
             + faster + plans)
 
 
-def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
+def line_status(ln: dict) -> str:
+    """A budget line's status in plain words, for the lines table on This month."""
+    return ln.get("status_txt") or ""
+
+
+def big_lifts(L: Ledger, mo: str, n: int = 3, compact: bool = False) -> str:
     """Each person's top three lifts of the month: what they end up carrying once Settle up evens out who paid,
     on budget lines (budgeted) or off them (unexpected), including their share of big expenses.
     A line counts toward whoever it belongs to, whichever account paid; charges with no owner count toward whoever paid.
@@ -957,6 +962,16 @@ def big_lifts(L: Ledger, mo: str, n: int = 3) -> str:
             if tot[who] >= .5:
                 add(who, "★ " + p["name"], tot[who], True, 0)
 
+    if compact:
+        out = []
+        for who in ("zuha", "aneeq"):
+            top = sorted((x for x in lifts[who].values() if x["amt"] >= .5), key=lambda x: -x["amt"])[:n]
+            items = " · ".join(f'{e(x["label"])} <b class="num">{m(x["amt"])}</b>' + ("" if x["expected"] else ' <span class="lg-muted">(unexpected)</span>')
+                               for x in top) or '<span class="lg-muted">nothing yet</span>'
+            out.append(f'<div style="margin:2px 0"><span class="dot d-{who}"></span><b>{PEOPLE[who]} carries most:</b> {items}</div>')
+        return ('<div class="lg-card" style="margin-top:12px;font-size:14px"><span class="lg-eyebrow">Big lifts</span>' + "".join(out)
+                + '<span class="lg-muted" style="font-size:12px;display:block;margin-top:4px">What each of you ends up carrying once Settle up '
+                  'evens out who paid: own lines, half of shared lines and big expenses.</span></div>')
     cols = []
     for who in ("zuha", "aneeq"):
         top = sorted((x for x in lifts[who].values() if x["amt"] >= .5), key=lambda x: -x["amt"])[:n]
@@ -985,11 +1000,11 @@ def review_box(groups: list[dict], needs_person: int, not_on_line: int, dups: in
                 items.append(f'<b>{e(ln["cat"])}</b>: {m(ln["spent"])} spent with no budget set (set one on Budget lines).')
     if dups:
         items.append(f'<b>{dups} charge{"s" if dups != 1 else ""} may be counted twice</b> (same account, amount and dates from two sources): '
-                     'see Other charges → Possible duplicates.')
+                     'see Possible duplicates just below.')
     if needs_person:
-        items.append(f'<b>{needs_person} charge{"s" if needs_person != 1 else ""}</b> need a person: see Other charges → Needs a person.')
+        items.append(f'<b>{needs_person} charge{"s" if needs_person != 1 else ""}</b> need a person: see Charges → Needs attention.')
     if not_on_line:
-        items.append(f'<b>{not_on_line} charge{"s" if not_on_line != 1 else ""}</b> aren&#39;t on a budget line: see Other charges → Not on a budget line.')
+        items.append(f'<b>{not_on_line} charge{"s" if not_on_line != 1 else ""}</b> aren&#39;t on a budget line: see Charges → Needs attention.')
     if not items:
         return '<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review</span><span style="color:var(--good)">✓ Nothing to check this month.</span></div>'
     return (f'<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review · {len(items)}</span>'
@@ -1064,7 +1079,10 @@ def line_groups(L: Ledger, mo: str) -> list[dict]:
                      f'<div style="margin:6px 0 2px;font-size:13px">{payers}</div>' if payers else "")
                   + "".join(f'<div style="font-size:13px;color:var(--muted)">{n}</div>' for n in notes))
         label = label.replace("$", "\\$")  # a bare $ would start math in the expander label
-        grp["lines"].append({"cat": r["cat"], "label": label, "detail": detail, "charges": ch, "flag": flag,
+        plain = re.sub(r":\w+\[(.*?)\]", r"\1", status)
+        txt_notes = [re.sub(r"<[^>]+>", "", n).replace("&#39;", "'") for n in notes if "⚠ Refunds" not in n]
+        status_txt = " · ".join(x for x in [plain] + txt_notes if x)
+        grp["lines"].append({"cat": r["cat"], "label": label, "detail": detail, "charges": ch, "flag": flag, "status_txt": status_txt,
                              "spent": r["all"], "budget": b, "planned": r["planned"]})
     return groups
 

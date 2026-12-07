@@ -220,101 +220,124 @@ def close_month_toggle(L: Ledger, m: str, key: str):
 
 
 def page_month(L: Ledger, m: str, person: str = "zuha"):
-    """This month: totals, Regulars and Extras at a glance, then every budget line with its charges."""
+    """This month: totals and the month at a glance, what needs a look, budget lines with spending, then one list of charges."""
     html(f'<div class="lg-month">{ui.e(month_label(m))}</div>')
     html(ui.summary(L, m))
-    html(ui.big_lifts(L, m))
+    html(ui.big_lifts(L, m, compact=True))
     html(ui.budget_cards(L, m))
     groups = ui.line_groups(L, m)
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
-    needs = sum(1 for r in recs_all if not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"]) and not r["flags"]["nib"])
+    attention = lambda r: r["flags"]["nib"] or not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"])
+    needs = sum(1 for r in recs_all if not r["flags"]["nib"] and attention(r))
     nib = sum(1 for r in recs_all if r["flags"]["nib"])
     dups = L.possible_duplicates(m)
     html(ui.review_box(groups, needs, nib, len(dups)))
     close_month_toggle(L, m, f"close-ov-{m}")
-    html(f'<div class="lg-h2">Budget lines</div><p class="lg-note" style="margin:0 0 8px">Open a line to see its charges and fix any on the spot: '
-         'change the Line or Who and press Save. 🟣 Zuha&#39;s line, 🔵 Aneeq&#39;s, 🟡 shared.</p>')
     if st.session_state.get("flash"):
         st.success(st.session_state.pop("flash"))
-    for grp in groups:
-        html(f'<div class="lg-group"><b>{ui.e(grp["label"])}</b><span class="lg-muted num">{ui.m(grp["spent"])} spent'
-             + (f' of {ui.m(grp["budget"])}' if grp["budget"] else "") + '</span></div>')
-        for ln in grp["lines"]:
-            with st.expander(ln["label"]):
-                html(ln["detail"])
-                raw_ids = []
-                for t in ln["charges"]:
-                    rid = t.get("split_of") or t.get("catchup_of") or t["id"]
-                    if not t.get("synthetic") and rid not in raw_ids:
-                        raw_ids.append(rid)
-                synth = [t for t in ln["charges"] if t.get("synthetic")]
-                if synth:
-                    html('<p class="lg-note" style="margin:4px 0">' + " · ".join(f'{ui.e(t["desc"])} {ui.m(t["spend"])}' for t in synth)
-                         + '. Change this under Budget lines → Rules → Taken from pay.</p>')
-                if raw_ids:
-                    byid = {t["id"]: t for t in L.txns}
-                    tx_editor(L, m, tx_records(L, [byid[i] for i in raw_ids if i in byid]),
-                              key=f"ln-{m}-{ln['cat']}", save_key=f"save-ln-{m}-{ln['cat']}", compact=True, in_line=True)
-                elif not synth:
-                    html('<p class="lg-note" style="margin:4px 0">No charges on this line this month.</p>')
-    html('<div class="lg-h2">Other charges</div><p class="lg-note" style="margin:0 0 8px">Charges that aren&#39;t on a budget line, '
-         'big expenses, money between you, and what isn&#39;t counted. Fix them here the same way.</p>')
-    recs = recs_all
-    NOT_COUNTED = "Not spending (card payments, transfers, income, 🚫)"
-    buckets = [("Not on a budget line", lambda r: r["flags"]["nib"]),
-               ("Needs a person", lambda r: not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"]) and not r["flags"]["nib"]),
-               ("Big expenses", lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not r["flags"]["cb"]),
-               ("Money between you", lambda r: r["flags"]["cb"]),  # rows marked Not between us / Zuha's income drop out (they land under Not spending or their line)
-               (NOT_COUNTED, lambda r: r["flags"]["ex"])]
-    for name, test in buckets:
-        rows = [r for r in recs if test(r)]
-        total = sum(r["t"]["spend"] for r in rows)
-        head = f"**{name}**  ·  {len(rows)} charge{'s' if len(rows) != 1 else ''}" + (f"  ·  {ui.m(total)}" if rows else "")
-        with st.expander(head.replace("$", "\\$")):
-            if rows and name == NOT_COUNTED:
-                html('<p class="lg-note" style="margin:4px 0 8px">Nothing is missing here. These aren&#39;t household spending, so they '
-                     'stay out of the totals on purpose: a card payment&#39;s purchases are already counted from the card&#39;s own '
-                     'statement, and transfers between your own accounts or income aren&#39;t spending.</p>')
-            if rows:
-                tx_editor(L, m, rows, key=f"oth-{m}-{name}", save_key=f"save-oth-{m}-{name}", compact=name not in ("Money between you", NOT_COUNTED))
-            else:
-                html('<p class="lg-note" style="margin:4px 0">Nothing here this month.</p>')
-    with st.expander(f"**Possible duplicates**  ·  {len(dups)} pair{'s' if len(dups) != 1 else ''}"):
-        if dups:
-            html('<p class="lg-note" style="margin:0 0 8px">Each pair has the same account (last 4 digits), the same amount and dates '
-                 'within 3 days, and came from different sources (a PDF and the bank feed, or two different PDFs), so it&#39;s '
-                 'probably one charge counted twice. Leaving out the second copy sets it to 🚫 Don&#39;t count; you can undo that '
-                 'any time by giving it a Line again.</p>')
-            rows_html = "".join(
-                f'<tr><td class="num">{ui.e(k["date"])}<br><span class="lg-muted">{ui.e(x["date"])}</span></td>'
-                f'<td><b>{ui.e(k["desc"])}</b><span class="why">keep · {ui.e(k.get("account", ""))} · {"bank feed" if k.get("ext_id") else "PDF"}</span>'
-                f'<span style="display:block;margin-top:4px">{ui.e(x["desc"])}</span><span class="why">leave out · {ui.e(x.get("account", ""))} · {"bank feed" if x.get("ext_id") else "PDF"}</span></td>'
-                f'<td class="r num">{money(k["spend"], True)}</td></tr>' for k, x in dups)
-            html(f'<div class="lg-scroll"><table class="lg-table"><tbody>{rows_html}</tbody></table></div>')
-            if st.button(f"Leave out the {len(dups)} extra cop{'ies' if len(dups) != 1 else 'y'}", type="primary", key=f"dedupe-{m}"):
-                update_txns({x["id"]: {"cat_override": DONT_COUNT} for _, x in dups})
-                st.session_state["flash"] = f"Left out {len(dups)} duplicate charge{'s' if len(dups) != 1 else ''}. Each is now under Not spending as 🚫 Don't count."
-                st.rerun()
-        else:
-            html('<p class="lg-note" style="margin:4px 0">✓ No charge this month looks counted twice.</p>')
-    with st.expander("**Split a charge** (one payment that covers several lines or big expenses)"):
-        split_panel(L, m)
-    with st.expander("**Search all charges this month**"):
-        q = st.text_input("Merchant, line or account", key=f"srch-{m}").lower().strip()
+    if dups:
+        duplicates_panel(m, dups)
+
+    # ---- Budget lines: only lines with spending; click one to see its charges below
+    lines = [ln for g in groups for ln in g["lines"]]
+    active = [(g, ln) for g in groups for ln in g["lines"] if ln["charges"] or abs(ln["spent"]) >= .5 or ln.get("flag")]
+    idle = [ln for g in groups for ln in g["lines"] if not (ln["charges"] or abs(ln["spent"]) >= .5 or ln.get("flag"))]
+    html('<div class="lg-h2">Budget lines</div><p class="lg-note" style="margin:0 0 8px">Lines with spending this month. '
+         'Click a row to see its charges in the list below; click it again to go back to all charges.</p>')
+    sel_line = None
+    if active:
+        dot = {"zuha": "🟣", "aneeq": "🔵", "shared": "🟡"}
+        df = pd.DataFrame([{"": dot.get(L.rules["category"].get(ln["cat"]), "⚪"), "Line": ln["cat"],
+                            "Section": {"Home Budget": "Regulars", DEFAULT_SECTION: "Extras"}.get(g["key"], g["label"]),
+                            "Spent": ln["spent"], "Budget": ui.m(ln["budget"]) if ln["budget"] else "–",
+                            "Used": min(1.5, max(0.0, ln["spent"] / ln["budget"])) if ln["budget"] else None,
+                            "Status": ui.line_status(ln), "Charges": (lambda n, syn: (str(n) if n else "") + (" + pay" if syn and n else "from pay" if syn else "") or "0")(
+                                len({t.get("split_of") or t.get("catchup_of") or t["id"] for t in ln["charges"] if not t.get("synthetic")}),
+                                any(t.get("synthetic") for t in ln["charges"]))}
+                           for g, ln in active])
+        df = df[["", "Line", "Spent", "Budget", "Used", "Status", "Charges", "Section"]]
+        ev = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key=f"lines-{m}",
+                          column_config={"": st.column_config.TextColumn(width=30),
+                                         "Spent": st.column_config.NumberColumn(format="dollar"),
+                                         "Budget": st.column_config.TextColumn(width="small"),
+                                         "Used": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1.5, width="small"),
+                                         "Status": st.column_config.TextColumn(width="large"),
+                                         "Charges": st.column_config.TextColumn()})
+        picked = (ev.selection.rows if ev and getattr(ev, "selection", None) else []) or []
+        if picked:
+            sel_line = active[picked[0]][1]
+    else:
+        html('<p class="lg-note">No spending on any line yet this month.</p>')
+    if idle:
+        html(f'<details class="how"><summary>{len(idle)} line{"s" if len(idle) != 1 else ""} with nothing spent yet</summary>'
+             '<p class="lg-note" style="margin:6px 0 0">' + " · ".join(f'{ui.e(ln["cat"])}' + (f' ({ui.m(ln["budget"])})' if ln["budget"] else "")
+                                                                for ln in idle) + '</p></details>')
+
+    # ---- Charges: one list, one home per charge
+    html('<div class="lg-h2">Charges</div>')
+    FILTERS = {"Needs attention": attention, "All": lambda r: True,
+               "Big expenses": lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not r["flags"]["cb"],
+               "Between you": lambda r: r["flags"]["cb"], "Not counted": lambda r: r["flags"]["ex"]}
+    counts = {k: sum(1 for r in recs_all if f(r)) for k, f in FILTERS.items()}
+    if sel_line:
+        byid = {t["id"]: t for t in L.txns}
+        raw_ids = []
+        for t in sel_line["charges"]:
+            rid = t.get("split_of") or t.get("catchup_of") or t["id"]
+            if not t.get("synthetic") and rid not in raw_ids:
+                raw_ids.append(rid)
+        rows = tx_records(L, [byid[i] for i in raw_ids if i in byid])
+        html(f'<p class="lg-note" style="margin:0 0 8px">' + (f'Showing the {len(rows)} charge{"s" if len(rows) != 1 else ""} on <b>{ui.e(sel_line["cat"])}</b>. '
+             if rows else f'No statement charges on <b>{ui.e(sel_line["cat"])}</b>. ') + 'Click the line again above to see all charges.</p>')
+        synth = [t for t in sel_line["charges"] if t.get("synthetic")]
+        if synth:
+            html('<p class="lg-note" style="margin:0 0 8px">Also counted here: ' + " · ".join(f'{ui.e(t["desc"])} {ui.m(t["spend"])}' for t in synth)
+                 + '. Change that under Rules → Taken from pay.</p>')
+        view, compact = "line", True
+    else:
+        default = "Needs attention" if counts["Needs attention"] else "All"
+        view = st.segmented_control("Show", list(FILTERS), default=default, key=f"cf-{m}", label_visibility="collapsed",
+                                    format_func=lambda k: f"{k} · {counts[k]}") or default
+        q = st.text_input("Search", key=f"srch-{m}", placeholder="Search all charges: merchant, line, account",
+                          label_visibility="collapsed").lower().strip()
         if q:
-            rows = [r for r in recs if q in f"{r['t']['desc']} {r['c']} {r['t'].get('account', '')}".lower()]
-            if rows:
-                tx_editor(L, m, rows, key=f"srch-ed-{m}-{q}", save_key=f"save-srch-{m}")
-            else:
-                html('<p class="lg-note">No charges match.</p>')
-    with st.expander("Budget check by person"):
-        names = {"zuha": "🟣 Zuha", "aneeq": "🔵 Aneeq"}
-        who_label = st.segmented_control("Person", list(names.values()), default=names.get(person, names["zuha"]),
-                                         key="budget-person", label_visibility="collapsed") or names.get(person, names["zuha"])
-        who = next(k for k, v in names.items() if v == who_label)
-        html(ui.person_budget(L, m, who))
-    with st.expander("Detail: by section and account"):
-        html(ui.sections(L, m))
+            rows = [r for r in recs_all if q in f"{r['t']['desc']} {r['c']} {r['t'].get('account', '')}".lower()]
+        else:
+            rows = [r for r in recs_all if FILTERS[view](r)]
+        notes = {"Needs attention": "Charges with no budget line or no person yet. Give each a Line (or ★ big expense, or 🚫 Don&#39;t count) and a Who.",
+                 "Between you": "Money between you counts in Settle up. If one isn&#39;t, set What is this money? to Zuha&#39;s income, Not between us, or Loan.",
+                 "Not counted": "These aren&#39;t household spending, so they stay out of the totals on purpose: card payments (their purchases are "
+                                "counted from the card&#39;s own statement), transfers between your own accounts, income, and anything set to 🚫."}
+        if not q and notes.get(view):
+            html(f'<p class="lg-note" style="margin:4px 0 8px">{notes[view]}</p>')
+        compact = q == "" and view not in ("Between you", "Not counted", "All")
+    if rows:
+        top = st.columns([4, 1])
+        with top[1].popover("✂ Split a charge", use_container_width=True):
+            split_panel(L, m, [r["t"] for r in rows])
+        tx_editor(L, m, rows, key=f"charges-{m}-{view}-{sel_line['cat'] if sel_line else ''}", save_key=f"save-charges-{m}",
+                  compact=compact, in_line=bool(sel_line))
+    else:
+        if not sel_line:
+            html('<p class="lg-note">✓ Nothing here.</p>' if view == "Needs attention" else '<p class="lg-note">No charges here.</p>')
+
+
+def duplicates_panel(m: str, dups: list):
+    with st.expander(f"**Possible duplicates** · {len(dups)} pair{'s' if len(dups) != 1 else ''}", expanded=True):
+        html('<p class="lg-note" style="margin:0 0 8px">Each pair has the same account (last 4 digits), the same amount and dates '
+             'within 3 days, and came from different sources (a PDF and the bank feed, or two different PDFs), so it&#39;s '
+             'probably one charge counted twice. Leaving out the second copy sets it to 🚫 Don&#39;t count; you can undo that '
+             'any time by giving it a Line again.</p>')
+        rows_html = "".join(
+            f'<tr><td class="num">{ui.e(k["date"])}<br><span class="lg-muted">{ui.e(x["date"])}</span></td>'
+            f'<td><b>{ui.e(k["desc"])}</b><span class="why">keep · {ui.e(k.get("account", ""))} · {"bank feed" if k.get("ext_id") else "PDF"}</span>'
+            f'<span style="display:block;margin-top:4px">{ui.e(x["desc"])}</span><span class="why">leave out · {ui.e(x.get("account", ""))} · {"bank feed" if x.get("ext_id") else "PDF"}</span></td>'
+            f'<td class="r num">{money(k["spend"], True)}</td></tr>' for k, x in dups)
+        html(f'<div class="lg-scroll"><table class="lg-table"><tbody>{rows_html}</tbody></table></div>')
+        if st.button(f"Leave out the {len(dups)} extra cop{'ies' if len(dups) != 1 else 'y'}", type="primary", key=f"dedupe-{m}"):
+            update_txns({x["id"]: {"cat_override": DONT_COUNT} for _, x in dups})
+            st.session_state["flash"] = f"Left out {len(dups)} duplicate charge{'s' if len(dups) != 1 else ''}. Each is now under Not counted as 🚫 Don't count."
+            st.rerun()
 
 
 def page_budget(L: Ledger, m: str, person: str = "zuha"):
@@ -451,6 +474,14 @@ def page_budget(L: Ledger, m: str, person: str = "zuha"):
                 st.rerun()
     if st.session_state.get("bud-flash"):
         st.success(st.session_state.pop("bud-flash"))
+    with st.expander("Budget check by person"):
+        names = {"zuha": "🟣 Zuha", "aneeq": "🔵 Aneeq"}
+        who_label = st.segmented_control("Person", list(names.values()), default=names.get(person, names["zuha"]),
+                                         key="budget-person", label_visibility="collapsed") or names.get(person, names["zuha"])
+        who = next(k for k, v in names.items() if v == who_label)
+        html(ui.person_budget(L, m, who))
+    with st.expander("Detail: by section and account"):
+        html(ui.sections(L, m))
 
 
 def plain_why(L: Ledger, t: dict, line: str, who: str | None, why: str) -> str:
@@ -692,11 +723,11 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
             st.rerun()
 
 
-def split_panel(L: Ledger, m: str):
-    """Split one charge by hand: each amount goes to a budget line or a ★ big expense."""
+def split_panel(L: Ledger, m: str, among: list[dict] | None = None):
+    """Split one charge by hand: each amount goes to a budget line or a ★ big expense. `among`: the charges to pick from."""
     html('<p class="lg-note" style="margin:0 0 8px">Pick the charge, then say where each part of it goes: a budget line, or a '
          '★ big expense (even one planned for later). Anything you don&#39;t split stays where the charge was.</p>')
-    cands = sorted([t for t in L.month_txns(m, with_deductions=False, split=False)
+    cands = sorted([t for t in (among if among is not None else L.month_txns(m, with_deductions=False, split=False))
                     if not t.get("synthetic") and abs(t.get("spend", 0)) >= 1 and t.get("cat_override") != DONT_COUNT],
                    key=lambda t: (-abs(t["spend"]), t["date"]))
     if not cands:
