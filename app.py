@@ -573,6 +573,10 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
             lent = (t["spend"] < 0) if his_side else (t["spend"] > 0)
             status = (f"Loan: {'Zuha lent Aneeq' if lent else 'Aneeq paid back'} {ui.m(abs(t['spend']), True)} · tracked under Settle up → Loan, "
                       "not in the monthly dues" + (" (counted once, from Zuha's copy of this transfer)" if his_side and t["id"] not in L._loan_map()["aneeq_only"] else ""))
+        elif L.offset_of(t):
+            o = L.offset_of(t)
+            status = (f"{o['name']}: {o['out_label'] if t['spend'] > 0 else o['in_label']}. Pays for itself "
+                      f"({o['in_label']} cover the {o['out_label']}), so it isn't household spending or income · see Income lines")
         elif c == MONEY_IN:
             status = ("Money in, not sorted yet: it doesn't lower spending until you say what it is. A refund? Set its Line. "
                       "Pay or other income? Tick it on the Income tab. Neither? 🚫 Don't count.")
@@ -979,10 +983,21 @@ def page_projects(L: Ledger):
             st.rerun()
 
 
+def offset_notes(L: Ledger, m: str):
+    """Money that pays for itself (e.g. Durham): what came in, what went out, and the difference."""
+    for o in L.offsets(m):
+        gap = o["net"]
+        tail = ("they match" if abs(gap) < .5 else f"{ui.m(gap)} more came in than went out" if gap > 0
+                else f"{ui.m(-gap)} more went out than came in")
+        html(f'<p class="lg-note" style="margin:6px 0"><b>{ui.e(o["name"])}</b> pays for itself, so it&#39;s not in income or spending: '
+             f'{ui.e(o["in_label"])} {ui.m(o["in_amt"])} in · {ui.e(o["out_label"])} {ui.m(o["out_amt"])} out · {tail}.</p>')
+
+
 def income_lines_table(L: Ledger, m: str):
     """Income, one line per source, laid out like the budget lines: what came in against what usually does."""
     lines = L.income_lines(m)
     if not lines:
+        offset_notes(L, m)
         return
     html('<div class="lg-h2">Income lines</div><p class="lg-note" style="margin:0 0 8px">What came in this month, by source, '
          'against what usually does (the average of the last three months it came in). Wrong or missing? Fix it on the Income tab.</p>')
@@ -1009,6 +1024,7 @@ def income_lines_table(L: Ledger, m: str):
                                 "Usual": st.column_config.TextColumn(width="small"),
                                 "Vs usual": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1.5, width="small"),
                                 "Status": st.column_config.TextColumn(width="large")})
+    offset_notes(L, m)
 
 
 def page_settle(L: Ledger, m: str | None = None):
