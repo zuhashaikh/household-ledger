@@ -231,14 +231,17 @@ class Ledger:
         d = self.rules.get("deductions")
         if d is None:  # not set yet: Zuha's health insurance comes out of her Remote pay
             d = [{"line": "Health Insurance", "who": "zuha"}]
-        # Zuha's FSA (until months are saved for it on Manage): $650 for all of 2026, spread evenly, then the
-        # monthly amount from January 2027.
+        # Zuha's FSA (until months are saved for it on Manage): her $650 for 2026, split evenly across the 2026 months
+        # this ledger covers (from its first month through December), then the monthly amount from January 2027.
+        first = min((str(t.get("date") or "")[:7] for t in self.txns if not t.get("synthetic") and t.get("date")), default="2026-12")
+        first = min(max(first, "2026-01"), "2026-12")
+        n26 = 12 - int(first[5:7]) + 1
         out = []
         for x in d:
             if not (x and x.get("line")):
                 continue
             if "start" not in x and "fsa" in str(x["line"]).lower():
-                out.append(dict(x, amount=round(650 / 12, 2), start="2026-01", end="2026-12"))
+                out.append(dict(x, amount=round(650 / n26, 2), start=first, end="2026-12"))
                 out.append(dict(x, start="2027-01"))
             else:
                 out.append(x)
