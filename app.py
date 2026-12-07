@@ -18,7 +18,7 @@ import streamlit as st
 
 from ledger.logic import (DONT_COUNT, rename_line, learn_key, merchant_key, DEFAULT_EXCLUDE, DEFAULT_SECTION, PAYER_LABEL, PEOPLE, SECTIONS, Ledger, month_label)
 from ledger import bankfeed, ui
-from ledger.store import GoogleStore, LocalStore, now_iso
+from ledger.store import TX_COLS, GoogleStore, LocalStore, now_iso
 
 # ---- The app's name. Change it here and it updates the page heading, sign-in screen and browser tab. ----
 APP_TITLE = "Gherbaar - Zuha & Aneeq"
@@ -81,8 +81,19 @@ def current_person() -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------- data
-@st.cache_resource
 def get_store():
+    # Keyed by the column list and the storage code, so an app update that adds a column gets a fresh connection instead of one still
+    # holding the old code (which silently dropped new fields such as a Loan mark on save).
+    import ledger.store as _st
+    try:
+        code = hashlib.md5(open(_st.__file__, "rb").read()).hexdigest()
+    except OSError:
+        code = ""
+    return _store_for(tuple(TX_COLS), code)
+
+
+@st.cache_resource
+def _store_for(schema: tuple, code: str):
     if secret("google"):
         return GoogleStore(secret("google"))
     return LocalStore()
@@ -228,7 +239,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     groups = ui.line_groups(L, m)
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
     attention = lambda r: r["flags"]["nib"] or not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"])
-    off = [r for r in recs_all if attention(r)]   # spending not on any budget line; it counts toward whoever's account paid
+    off = [r for r in recs_all if attention(r) and not (r["flags"]["cb"] or L.is_loan(r["t"]))]   # spending not on any budget line; it counts toward whoever's account paid
     off_by = {w: sum(r["t"]["spend"] for r in off if (r["flags"]["who"] or L.payer_of(r["t"])) == w) for w in ("zuha", "aneeq", "shared")}
     dups = L.possible_duplicates(m)
     html(ui.review_box(groups, len(off), sum(r["t"]["spend"] for r in off), off_by, len(dups)))
@@ -275,9 +286,11 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
 
     # ---- Charges: one list, one home per charge
     html('<div class="lg-h2">Charges</div>')
-    FILTERS = {"Outside the budget": attention, "All": lambda r: True,
-               "Big expenses": lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not r["flags"]["cb"],
-               "Between you": lambda r: r["flags"]["cb"], "Not counted": lambda r: r["flags"]["ex"]}
+    on_settle = lambda r: r["flags"]["cb"] or L.is_loan(r["t"]) or r["t"].get("between") or r["t"].get("income")
+    FILTERS = {"Outside the budget": lambda r: attention(r) and not on_settle(r), "All": lambda r: not on_settle(r),
+               "Big expenses": lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not on_settle(r),
+               "Not counted": lambda r: r["flags"]["ex"] and not on_settle(r)}
+    n_between = len(L.between_rows(m))
     counts = {k: sum(1 for r in recs_all if f(r)) for k, f in FILTERS.items()}
     if sel_line:
         byid = {t["id"]: t for t in L.txns}
@@ -304,15 +317,17 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
             rows = [r for r in recs_all if q in f"{r['t']['desc']} {r['c']} {r['t'].get('account', '')}".lower()]
         else:
             rows = [r for r in recs_all if FILTERS[view](r)]
+        if n_between:
+            html(f'<p class="lg-note" style="margin:4px 0">Money between you ({n_between} transfer{"s" if n_between != 1 else ""} this month) '
+                 'is on the <b>Settle up</b> tab: say there whether each one is dues, a loan, or neither.</p>')
         notes = {"Outside the budget": "Money one of you spent on something that isn&#39;t on any budget line. It counts toward whoever&#39;s account "
                                       "paid. If it belongs on a line, set its Line (or ★ for a big expense, or 🚫 if it isn&#39;t really spending); "
                                       "otherwise it stays here as unplanned spending.",
-                 "Between you": "Money between you counts in Settle up. If one isn&#39;t, set What is this money? to Zuha&#39;s income, Not between us, or Loan.",
                  "Not counted": "These aren&#39;t household spending, so they stay out of the totals on purpose: card payments (their purchases are "
                                 "counted from the card&#39;s own statement), transfers between your own accounts, income, and anything set to 🚫."}
         if not q and notes.get(view):
             html(f'<p class="lg-note" style="margin:4px 0 8px">{notes[view]}</p>')
-        compact = q == "" and view not in ("Between you", "Not counted", "All")
+        compact = q == "" and view not in ("Not counted", "All")
     if rows:
         top = st.columns([4, 1])
         with top[1].popover("✂ Split a charge", use_container_width=True):
@@ -948,43 +963,67 @@ def page_settle(L: Ledger, m: str | None = None):
     html(top)
     if st.session_state.get("loan-flash"):
         st.success(st.session_state.pop("loan-flash"))
-    loan_tools(L)
+    between_tools(L, m or (L.months()[-1] if L.months() else None))
     html(rest)
 
 
-def loan_tools(L: Ledger):
-    """Mark which transfers are the loan (or his repayments), or enter one by hand."""
-    ln = L.loan()
-    with st.expander("**Mark the loan**: pick the transfer, or enter it by hand", expanded=not ln["rows"]):
-        cands = L.loan_candidates()
-        if cands:
-            def lab(t):
-                side = "Aneeq's account" if L.payer_of(t) == "aneeq" else "Zuha's account"
-                flow = ("into" if t["spend"] < 0 else "out of") + " " + side
-                return f"{t['date']} · {t['desc'][:50]} · {money(abs(t['spend']), True)} {flow}" + (" · ✓ loan" if L.is_loan(t) else "")
-            i = st.selectbox("Transfer", range(len(cands)), format_func=lambda i: lab(cands[i]), key="loan-pick",
-                             help="Transfers between your accounts and his from the last year. Either copy of a transfer works; it's counted once.")
-            t = cands[i]
-            if L.is_loan(t):
-                if st.button("Not a loan: count it in the monthly dues again", key="loan-unmark"):
-                    # clear the mark on both copies, so a marked twin doesn't keep it a loan
-                    import datetime as _d
-                    day = lambda x: _d.date.fromisoformat(str(x["date"])[:10]).toordinal()
-                    ids = {t["id"]} | {x["id"] for x in L.txns if x.get("loan") and abs(abs(x["spend"]) - abs(t["spend"])) < .01
-                                       and abs(day(x) - day(t)) <= 5}
-                    update_txns({x: {"loan": None} for x in ids})
-                    st.session_state["loan-flash"] = f"{t['desc'][:40]} counts in the monthly dues again."
-                    st.rerun()
-            elif st.button("Mark as loan", type="primary", key="loan-mark"):
-                update_txns({t["id"]: {"loan": "1", "income": None, "not_between": None}})
-                his = L.payer_of(t) == "aneeq"
-                lent = (t["spend"] < 0) if his else (t["spend"] > 0)
-                st.session_state["loan-flash"] = (f"Marked as loan: {'Zuha lent Aneeq' if lent else 'Aneeq paid back'} "
-                                                  f"{money(abs(t['spend']), True)}. It's out of the monthly dues now.")
+KIND_LABEL = {"dues": "Monthly dues", "loan": "Loan", "income": "Zuha's income", "not": "Not between us"}
+
+
+def between_tools(L: Ledger, m: str | None):
+    """Money between you for the month, all in one place: say what each transfer is, and it counts accordingly."""
+    if not m:
+        return
+    html(f'<div class="lg-h2">Money between you, {ui.e(month_label(m))}</div>'
+         '<p class="lg-note" style="margin:0 0 8px">Every transfer between your accounts and his this month. Set <b>Counts as</b> and Save:'
+         ' <b>Monthly dues</b> pays or adds to his dues · <b>Loan</b> goes to the loan above, not the dues · <b>Zuha&#39;s income</b> is hers '
+         'and doesn&#39;t pay his dues · <b>Not between us</b> isn&#39;t money between you at all.</p>')
+    rows = L.between_rows(m)
+    if rows:
+        def direction(r):
+            t = r["t"]
+            out_of_hers = (t["spend"] > 0) if not r["his"] else (t["spend"] < 0)
+            return "Zuha → Aneeq" if out_of_hers else "Aneeq → Zuha"
+        df = pd.DataFrame([{"Date": r["t"]["date"], "Transfer": r["t"]["desc"],
+                            "Account": r["t"].get("account", "") + (" (Aneeq's copy)" if r["his"] else ""),
+                            "Direction": direction(r), "Amount": abs(r["t"]["spend"]), "Counts as": KIND_LABEL[r["kind"]]} for r in rows])
+        ed = st.data_editor(df, hide_index=True, width="stretch", key=ek(f"between-{m}"),
+                            disabled=["Date", "Transfer", "Account", "Direction", "Amount"],
+                            column_config={"Amount": st.column_config.NumberColumn(format="dollar"),
+                                           "Counts as": st.column_config.SelectboxColumn(options=list(KIND_LABEL.values()), required=True)})
+        if st.button("Save", type="primary", key=f"between-save-{m}"):
+            back = {v: k for k, v in KIND_LABEL.items()}
+            changes, msg = {}, []
+            import datetime as _d
+            day = lambda x: _d.date.fromisoformat(str(x["date"])[:10]).toordinal()
+            for i, r in enumerate(rows):
+                new = back[ed.iloc[i]["Counts as"]]
+                if new == r["kind"]:
+                    continue
+                t = r["t"]
+                ch = {"loan": None, "income": None, "not_between": None, "between": None}
+                if new == "loan":
+                    ch["loan"] = "1"
+                elif new == "income":
+                    ch["income"] = "1"
+                elif new == "not":
+                    ch["not_between"] = "1"
+                elif new == "dues" and not r["his"]:
+                    ch["between"] = "1"
+                changes[t["id"]] = ch
+                if r["kind"] == "loan" and new != "loan":   # clear a Loan mark on the other copy too
+                    for x in L.txns:
+                        if x["id"] != t["id"] and x.get("loan") and abs(abs(x["spend"]) - abs(t["spend"])) < .01 and abs(day(x) - day(t)) <= 5:
+                            changes[x["id"]] = {"loan": None}
+                msg.append(f"{t['desc'][:30]} {money(abs(t['spend']))} → {KIND_LABEL[new]}")
+            if changes:
+                update_txns(changes)
+                st.session_state["loan-flash"] = "Saved: " + "; ".join(msg) + "."
                 st.rerun()
-        else:
-            st.caption("No transfers between you in the ledger from the last year.")
-        st.markdown("**Not in the ledger yet?** Enter it by hand. If the bank transfer shows up later, remove this entry and mark the transfer instead, so it isn't counted twice.")
+    else:
+        html('<p class="lg-note">No transfers between you this month.</p>')
+    with st.expander("A loan or repayment that isn't in the ledger yet? Add it by hand"):
+        st.caption("If the bank transfer shows up later, remove this entry and set the transfer to Loan instead, so it isn't counted twice.")
         c1, c2, c3 = st.columns([1, 1, 1])
         d = c1.date_input("Date", key="loan-date")
         a = c2.number_input("Amount", min_value=0.0, step=100.0, key="loan-amt")

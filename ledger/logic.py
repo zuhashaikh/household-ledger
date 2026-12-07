@@ -597,6 +597,8 @@ class Ledger:
             return None
         if self.payer_of(t) == "aneeq":
             return None
+        if t.get("between"):  # set on Settle up: counts in the dues whatever the description says
+            return {"from": "zuha" if t["spend"] > 0 else "aneeq", "match": "set by hand"}
         d = str(t.get("desc") or "").lower()
         for r in self.rules.get("contrib") or []:
             if not (r and r.get("match") and str(r["match"]).lower() in d):
@@ -969,6 +971,25 @@ class Ledger:
         out = [t for t in self.txns if not t.get("synthetic") and abs(float(t.get("spend") or 0)) >= 50 and str(t.get("date", "")) >= since
                and (self.is_loan(t) or self.contrib_of(t) or MONEY_MOVE.search(str(t.get("desc") or "")))]
         return sorted(out, key=lambda t: (t.get("date", ""), t["id"]), reverse=True)
+
+    def between_rows(self, m: str) -> list[dict]:
+        """Transfers in month m that are, or could be, money between you, as they show on Settle up: each copy on
+        Zuha's accounts (that's the one that counts), plus a loan marked only on Aneeq's copy. Newest first."""
+        lm = self._loan_map()
+        out = []
+        for t in self.txns:
+            if t.get("synthetic") or self.month_of(t) != m or abs(float(t.get("spend") or 0)) < .005:
+                continue
+            his = self.payer_of(t) == "aneeq"
+            d = str(t.get("desc") or "")
+            if his and t["id"] not in lm["aneeq_only"]:
+                continue
+            if not (self.contrib_of(t) or self.is_loan(t) or t.get("income") or t.get("not_between") or t.get("between")
+                    or (MONEY_MOVE.search(d) and not OWN_TRANSFER.search(d)) or SPOUSE_NAME["aneeq"].search(d)):
+                continue
+            kind = ("loan" if self.is_loan(t) else "income" if t.get("income") else "dues" if self.contrib_of(t) else "not")
+            out.append({"t": t, "kind": kind, "his": his})
+        return sorted(out, key=lambda r: (r["t"].get("date", ""), r["t"]["id"]), reverse=True)
 
     def is_loan(self, t: dict) -> bool:
         if t.get("synthetic"):

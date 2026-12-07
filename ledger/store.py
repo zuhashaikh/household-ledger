@@ -22,8 +22,19 @@ def _tx_from_row(d: dict) -> dict:
     return t
 
 
-def _tx_to_row(t: dict) -> list:
-    return [("" if t.get(c) is None else (round(t[c], 2) if c == "spend" else str(t[c]))) for c in TX_COLS]
+def tx_cols(txns: list[dict]) -> list[str]:
+    """The columns to write: the known ones, plus any other field a transaction carries, so a field is never
+    dropped on save (e.g. when the running app still has an older column list than the code that set the field)."""
+    extra = []
+    for t in txns:
+        for k in t:
+            if k not in TX_COLS and k not in extra and not str(k).startswith("_"):
+                extra.append(k)
+    return TX_COLS + extra
+
+
+def _tx_to_row(t: dict, cols: list[str] | None = None) -> list:
+    return [("" if t.get(c) is None else (round(t[c], 2) if c == "spend" else str(t[c]))) for c in (cols or TX_COLS)]
 
 
 class LocalStore:
@@ -59,7 +70,8 @@ class LocalStore:
 
     def save_txns(self, txns: list[dict]):
         d = self._read()
-        d["transactions"] = [dict(zip(TX_COLS, _tx_to_row(t))) for t in txns]
+        cols = tx_cols(txns)
+        d["transactions"] = [dict(zip(cols, _tx_to_row(t, cols))) for t in txns]
         self._write(d)
 
     def add_statement(self, meta: dict, pdf: bytes) -> dict:
@@ -151,7 +163,11 @@ class GoogleStore:
         self._rewrite(ws, ["key", "value"], [[k, v] for k, v in recs.items()])
 
     def save_txns(self, txns: list[dict]):
-        self._rewrite(self._tab("transactions", TX_COLS), TX_COLS, [_tx_to_row(t) for t in txns])
+        cols = tx_cols(txns)
+        ws = self._tab("transactions", TX_COLS)
+        if ws.col_count < len(cols):
+            ws.add_cols(len(cols) - ws.col_count)
+        self._rewrite(ws, cols, [_tx_to_row(t, cols) for t in txns])
 
     def add_statement(self, meta: dict, pdf: bytes) -> dict:
         from googleapiclient.http import MediaIoBaseUpload

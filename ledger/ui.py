@@ -462,7 +462,7 @@ def settle(L: Ledger, mo: str | None = None, parts: bool = False):
     dues_txt = (f'owes {m(run)}' if run >= 1 else f'{m(-run)} credit toward his next dues' if run <= -1 else 'all settled')
     loan_txt = (f'{m(ln["balance"])} left' if ln["balance"] >= 1 else "nothing owed" if ln["rows"] else "none")
     loan_sub = (f'lent {m(ln["lent"])} · paid back {m(ln["repaid"])}' if ln["rows"] else
-                'Mark a transfer as Loan under What is this money? to track it here')
+                'Set a transfer to Loan under Money between you to track it here')
     head = ('<div class="lg-summary" style="grid-template-columns:2fr 1fr 1fr"><div><span class="lg-eyebrow">Settle-up</span>'
             f'<span class="big num" style="color:var(--{"zuha" if owed >= 1 else "good"})">{total}</span>'
             '<span class="lg-muted" style="font-size:13px">monthly dues + loan, kept apart below</span></div>'
@@ -539,8 +539,8 @@ def dues_math(L: Ledger, rows: list, mo: str | None) -> str:
 def loan_html(L: Ledger, ln: dict) -> str:
     """The loan, apart from the monthly dues: each amount lent and paid back, with the balance after it."""
     if not ln["rows"]:
-        return ('<div class="lg-h2">Loan</div><p class="lg-note">No loan yet. Use <b>Mark the loan</b> just below: pick the transfer, '
-                'or enter it by hand if it isn&#39;t in the ledger yet. It then counts here and not in the monthly dues.</p>')
+        return ('<div class="lg-h2">Loan</div><p class="lg-note">No loan yet. In <b>Money between you</b> just below, set the transfer&#39;s '
+                'Counts as to Loan and Save (pick its month at the top), or add it by hand if it isn&#39;t in the ledger yet.</p>')
     trs = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(x["t"]["date"])}</td><td><b>{e(x["t"]["desc"])}</b>'
                   f'<span class="why">{e(x["t"].get("account", ""))}{" · Aneeq&#39;s copy (Zuha&#39;s isn&#39;t in the ledger)" if x["side"] == "aneeq" else ""}</span></td>'
                   f'<td>{"Zuha lent" if x["kind"] == "lent" else "Aneeq paid back"}</td>'
