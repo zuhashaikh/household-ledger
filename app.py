@@ -1555,7 +1555,7 @@ def rules_summary(L: Ledger) -> str:
     groups.append(("Whose budget a charge counts toward", who))
 
     when = [f'{e(x.get("label") or x["match"])} charges on or after the {day(x.get("from_day") or 20)} count in the next month.' for x in L.shift_rules()]
-    when += [f'<b>{e(x["line"])}</b> is counted as spent every month from {e(PEOPLE.get(x.get("who") or "zuha"))}&#39;s pay'
+    when += [f'<b>{e(x["line"])}</b> is counted as spent every month' + (f' starting {e(month_label(x["start"]))}' if x.get("start") else "") + (f' to {e(month_label(x["end"]))}' if x.get("end") else "") + f' from {e(PEOPLE.get(x.get("who") or "zuha"))}&#39;s pay'
              + (f' ({m(float(x["amount"]))})' if x.get("amount") else " (that month&#39;s budget)") + ', without a statement.' for x in L.deductions()]
     when.append('A refund counts on the same line, and in the same month, as the charge it undoes.')
     groups.append(("When and how much counts", when))
@@ -1658,12 +1658,17 @@ def page_rules(L: Ledger, d: dict):
                                          "From day": st.column_config.NumberColumn(min_value=1, max_value=31, step=1)})
 
     st.markdown("**Taken from pay** (counted as spent every month without a statement, e.g. insurance deducted from a paycheck)")
-    ddf = pd.DataFrame([{"Line": x["line"], "Whose pay": PEOPLE.get(x.get("who") or "zuha"), "Amount": float(x["amount"]) if x.get("amount") else None}
-                        for x in L.deductions()], columns=["Line", "Whose pay", "Amount"])
+    ddf = pd.DataFrame([{"Line": x["line"], "Whose pay": PEOPLE.get(x.get("who") or "zuha"), "Amount": float(x["amount"]) if x.get("amount") else None,
+                         "Starts": x.get("start") or "", "Ends": x.get("end") or ""}
+                        for x in L.deductions()], columns=["Line", "Whose pay", "Amount", "Starts", "Ends"])
     ded = st.data_editor(ddf, hide_index=True, width="stretch", num_rows="dynamic", key=ek("r-ded"),
                          column_config={"Line": st.column_config.SelectboxColumn(options=L.budget_lines()),
                                         "Whose pay": st.column_config.SelectboxColumn(options=["Zuha", "Aneeq"]),
-                                        "Amount": st.column_config.NumberColumn(format="$%.2f", help="Blank = that month's budget for the line")})
+                                        "Amount": st.column_config.NumberColumn(format="$%.2f", help="Blank = that month's budget for the line"),
+                                        "Starts": st.column_config.TextColumn(help="First month it's taken from pay, as YYYY-MM (e.g. 2027-01). Blank = every month",
+                                                                              validate=r"^(\d{4}-\d{2})?$"),
+                                        "Ends": st.column_config.TextColumn(help="Last month it's taken from pay, as YYYY-MM. Blank = no end",
+                                                                            validate=r"^(\d{4}-\d{2})?$")})
 
     st.markdown("**Store rules** (any charge naming the store goes to the line)")
     pdf = pd.DataFrame([{"Store": r.get("label") or r["match"], "Matches": r["match"], "Except": r.get("not", ""), "Line": r["cat"]}
@@ -1705,7 +1710,9 @@ def page_rules(L: Ledger, d: dict):
                            if str(x["Except"] or "").strip() else {})}
                        for _, x in ped.iterrows() if str(x["Matches"] or "").strip() and x["Line"]]
         r["deductions"] = [{"line": x["Line"], "who": WHO_KEY.get(x["Whose pay"] or "Zuha") or "zuha",
-                            **({"amount": float(x["Amount"])} if x["Amount"] == x["Amount"] and x["Amount"] else {})}
+                            **({"amount": float(x["Amount"])} if x["Amount"] == x["Amount"] and x["Amount"] else {}),
+                            "start": str(x["Starts"] or "").strip()[:7] if x["Starts"] == x["Starts"] else "",
+                            "end": str(x["Ends"] or "").strip()[:7] if x["Ends"] == x["Ends"] else ""}
                            for _, x in ded.iterrows() if x["Line"]]
         name_id = {v: k for k, v in pnames.items()}
         r["projrule"] = [{"match": str(x["Description matches"]).strip().lower(), "project": name_id[x["Big expense"]]}

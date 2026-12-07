@@ -231,15 +231,28 @@ class Ledger:
         d = self.rules.get("deductions")
         if d is None:  # not set yet: Zuha's health insurance comes out of her Remote pay
             d = [{"line": "Health Insurance", "who": "zuha"}]
-        return [x for x in d if x and x.get("line")]
+        # Zuha's FSA (until months are saved for it on Manage): $650 for all of 2026, spread evenly, then the
+        # monthly amount from January 2027.
+        out = []
+        for x in d:
+            if not (x and x.get("line")):
+                continue
+            if "start" not in x and "fsa" in str(x["line"]).lower():
+                out.append(dict(x, amount=round(650 / 12, 2), start="2026-01", end="2026-12"))
+                out.append(dict(x, start="2027-01"))
+            else:
+                out.append(x)
+        return out
 
     def deduction_txns(self, m: str) -> list[dict]:
         out = []
         for x in self.deductions():
+            if (x.get("start") and m < str(x["start"])[:7]) or (x.get("end") and m > str(x["end"])[:7]):
+                continue   # not taken from pay that month
             amt = float(x.get("amount") or 0) or float(self.plan_for(m).get(x["line"]) or 0)
             if amt:
                 who = x.get("who") or "zuha"
-                out.append({"id": f"ded:{m}:{x['line']}", "month": m, "date": f"{m}-01", "synthetic": True,
+                out.append({"id": f"ded:{m}:{x['line']}:{x.get('start') or ''}", "month": m, "date": f"{m}-01", "synthetic": True,
                             "desc": f"{x['line']} (taken from {PEOPLE.get(who, who)}'s pay)", "spend": amt,
                             "category": x["line"], "cat_override": x["line"], "account": "Paycheck deduction",
                             "payer": who, "person": who if x.get("counts_toward") == "self" else None, "mk": ""})
