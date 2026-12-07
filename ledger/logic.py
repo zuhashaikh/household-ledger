@@ -544,6 +544,8 @@ class Ledger:
         return None
 
     def cat_of(self, t: dict) -> str:
+        if t.get("loan") and not t.get("synthetic"):
+            return "Transfer"  # a loan between you is never spending; it's tracked on its own (see loan())
         if not t.get("cat_override") and t.get("spend", 0) < 0 and not t.get("synthetic"):
             orig = self.refund_matches().get(t.get("id"))
             if orig:  # a refund or reversal counts on the same line as the charge it undoes
@@ -584,7 +586,7 @@ class Ledger:
         from Aneeq = money coming INTO one of Zuha's accounts; from Zuha = money going OUT of one of her accounts.
         The same transfer on Aneeq's own account is ignored, so it's never counted twice, and a description
         match in the wrong direction (e.g. a payment that merely mentions Wells Fargo) doesn't count."""
-        if not t.get("spend") or t.get("not_between") or t.get("cat_override") == DONT_COUNT or (t.get("income") and not t.get("synthetic")):
+        if not t.get("spend") or t.get("loan") or t.get("not_between") or t.get("cat_override") == DONT_COUNT or (t.get("income") and not t.get("synthetic")):
             return None  # "Zuha's income" (e.g. a tax refund he passed on) is hers: it doesn't pay down what Aneeq owes
         if t.get("expected"):
             return {"from": t["expected"], "match": "expected"}
@@ -710,7 +712,7 @@ class Ledger:
         tot = dict(zuha=0.0, aneeq=0.0, shared=0.0, none=0.0, all=0.0)
         paid = dict(zuha=0.0, aneeq=0.0, shared=0.0, unset=0.0)
         settle = dict(net=0.0, skipped=0.0, aneeq_to_zuha=0.0, zuha_to_aneeq=0.0, big=0.0, aneeq_for_big=0.0,
-                      by={"Home Budget": 0.0, "Extras I": 0.0, DEFAULT_SECTION: 0.0, "other": 0.0}, x2_total=0.0, x2_aneeq=0.0, income_to_zuha=0.0)
+                      by={"Home Budget": 0.0, "Extras I": 0.0, DEFAULT_SECTION: 0.0, "other": 0.0}, x2_total=0.0, x2_aneeq=0.0, income_to_zuha=0.0, items=[])
         unassigned = 0
 
         def new_row(c):
@@ -742,6 +744,9 @@ class Ledger:
                 if pay:
                     pz = 1.0 if pay == "zuha" else 0.5 if pay == "shared" else 0.0
                     settle["net"] += (pz - zp) * t["spend"]
+                    if abs((pz - zp) * t["spend"]) >= .005:
+                        settle["items"].append({"label": "★ " + pj["name"], "delta": (pz - zp) * t["spend"], "t": t,
+                                                "how": f"{PEOPLE.get(pay, pay)} paid · Zuha's share {zp * 100:.0f}%"})
                     sec = pj.get("section") or DEFAULT_SECTION
                     settle["by"][sec if sec in settle["by"] else "other"] += (pz - zp) * t["spend"]
                     if sec == DEFAULT_SECTION:
@@ -767,6 +772,10 @@ class Ledger:
             paid[pay or "unset"] += t["spend"]
             if p and pay:
                 settle["net"] += share(pay, t["spend"]) - share(p, t["spend"])
+                if abs(share(pay, t["spend"]) - share(p, t["spend"])) >= .005:
+                    owner = {"zuha": "Zuha's", "aneeq": "Aneeq's", "shared": "shared"}.get(p, p)
+                    settle["items"].append({"label": c, "delta": share(pay, t["spend"]) - share(p, t["spend"]), "t": t,
+                                            "how": f"{PEOPLE.get(pay, pay)} paid · {owner}"})
                 settle["by"][self.section_of(c)] += share(pay, t["spend"]) - share(p, t["spend"])
                 if self.section_of(c) == DEFAULT_SECTION:
                     settle["x2_total"] += t["spend"]
@@ -911,6 +920,20 @@ class Ledger:
                         "x2_deficit": deficit, "x2_to_deficit": to_deficit, "x2_pool": pool,
                         "alloc": alloc, "skipped": s["skipped"]})
         return out
+
+    def loan(self) -> dict:
+        """Money Zuha lent Aneeq, kept apart from the monthly dues. Counted only on Zuha's accounts (like money
+        between you), so the same transfer on his account is never counted twice: money out of hers is lent,
+        money into hers is paid back."""
+        rows, bal = [], 0.0
+        for t in sorted(self.txns, key=lambda t: (t.get("date", ""), t["id"])):
+            if not t.get("loan") or t.get("synthetic") or self.payer_of(t) == "aneeq" or not t.get("spend"):
+                continue
+            amt = float(t["spend"])
+            bal += amt
+            rows.append({"t": t, "kind": "lent" if amt > 0 else "repaid", "amount": abs(amt), "balance": bal})
+        lent = sum(r["amount"] for r in rows if r["kind"] == "lent")
+        return {"rows": rows, "lent": lent, "repaid": lent - bal, "balance": bal}
 
     def owed_through(self, m: str) -> tuple[float, float]:
         """(Aneeq's balance after month m: + owes Zuha, − credit; change during month m)."""

@@ -450,9 +450,99 @@ def settle(L: Ledger, mo: str | None = None) -> str:
               '<th class="r">His share Zuha paid</th><th class="r">Zuha sent him</th><th class="r">His extra, absorbed</th><th class="r">Due this month</th>'
               '<th class="r">He sent</th><th class="r">Extras he covered</th><th class="r">End of month</th></tr></thead>'
               f'<tbody>{body}</tbody></table></div></details>')
-    return ('<div class="lg-summary" style="grid-template-columns:1fr"><div><span class="lg-eyebrow">Settle-up</span>'
-            f'<span class="big num" style="color:var(--{col})">{verdict}</span>{ahead_html}</div></div>'
-            + how + simple_html + detail + settle_breakdown(L, rows, mo))
+    ln = L.loan()
+    owed = max(0.0, run) + max(0.0, ln["balance"])
+    total = (f"Aneeq owes Zuha {m(owed)} in total" if owed >= 1 else "Aneeq owes Zuha nothing right now")
+    dues_txt = (f'owes {m(run)}' if run >= 1 else f'{m(-run)} credit toward his next dues' if run <= -1 else 'all settled')
+    loan_txt = (f'{m(ln["balance"])} left' if ln["balance"] >= 1 else "nothing owed" if ln["rows"] else "none")
+    loan_sub = (f'lent {m(ln["lent"])} · paid back {m(ln["repaid"])}' if ln["rows"] else
+                'Mark a transfer as Loan under What is this money? to track it here')
+    head = ('<div class="lg-summary" style="grid-template-columns:2fr 1fr 1fr"><div><span class="lg-eyebrow">Settle-up</span>'
+            f'<span class="big num" style="color:var(--{"zuha" if owed >= 1 else "good"})">{total}</span>'
+            '<span class="lg-muted" style="font-size:13px">monthly dues + loan, kept apart below</span></div>'
+            f'<div><span class="lg-eyebrow">Monthly dues</span><span class="big num" style="color:var(--{col})">{m(abs(run)) if abs(run) >= 1 else m(0)}</span>'
+            f'<span class="lg-muted" style="font-size:13px">{dues_txt}</span></div>'
+            f'<div><span class="lg-eyebrow">Loan</span><span class="big num">{m(max(0.0, ln["balance"]))}</span>'
+            f'<span class="lg-muted" style="font-size:13px">{loan_txt} · {loan_sub}</span></div></div>')
+    return (head + dues_math(L, rows, mo) + loan_html(L, ln)
+            + '<div class="lg-h2">Monthly dues, month by month</div>' + how + simple_html + detail + settle_breakdown(L, rows, mo))
+
+
+def dues_math(L: Ledger, rows: list, mo: str | None) -> str:
+    """One month's dues as plain arithmetic: every line and big expense where one of you paid the other's share,
+    then money sent each way, then the carry-over, ending at the balance Settle up shows."""
+    r = next((x for x in rows if x["month"] == mo), rows[-1] if rows else None)
+    if not r:
+        return ""
+    s = L.compute(r["month"])["settle"]
+    mon = month_label(r["month"])
+    groups: dict[str, dict] = {}
+    for it in s["items"]:
+        g = groups.setdefault(it["label"], {"plus": 0.0, "minus": 0.0, "n": 0, "items": []})
+        g["plus" if it["delta"] > 0 else "minus"] += it["delta"]
+        g["n"] += 1
+        g["items"].append(it)
+    sign = lambda x: ("+" if x >= 0 else "−") + m(abs(x), True)
+    trs = []
+    for label, g in sorted(groups.items(), key=lambda kv: -abs(kv[1]["plus"] + kv[1]["minus"])):
+        net = g["plus"] + g["minus"]
+        if abs(net) < .005 and not g["n"]:
+            continue
+        charges = "".join(f'<div class="why">{e(it["t"]["date"])} · {e(it["t"]["desc"][:48])} · {m(it["t"]["spend"], True)} · {e(it["how"])} → {sign(it["delta"])}</div>'
+                          for it in sorted(g["items"], key=lambda it: it["t"]["date"]))
+        trs.append(f'<tr><td><details><summary><b>{e(label)}</b> <span class="lg-muted">{g["n"]} charge{"s" if g["n"] != 1 else ""}</span></summary>{charges}</details></td>'
+                   f'<td class="r num">{m(g["plus"], True) if g["plus"] >= .005 else "–"}</td>'
+                   f'<td class="r num">{m(-g["minus"], True) if g["minus"] <= -.005 else "–"}</td>'
+                   f'<td class="r num"><b>{sign(net)}</b></td></tr>')
+    spend_net = sum(it["delta"] for it in s["items"])
+    lines = [("His share of what Zuha paid, less Zuha&#39;s share of what he paid", spend_net, "the lines above")]
+    if s["zuha_to_aneeq"] >= .005:
+        lines.append(("Money Zuha sent him", s["zuha_to_aneeq"], "counts as owed back"))
+    if s["aneeq_to_zuha"] >= .005:
+        lines.append(("Money Aneeq sent Zuha", -s["aneeq_to_zuha"], "pays his dues"))
+    lines.append(("From last month", r["start"], "owed" if r["start"] >= 0 else "credit he had"))
+    if r["absorbed"] >= .005:
+        lines.append(("His extra spending on Zuha&#39;s share, not paid back", r["absorbed"],
+                      "Zuha never owes him: what he paid for her beyond his own dues this month is dropped, not carried as credit"))
+    extra = r["x2_extra"] + r["x2_to_deficit"]
+    if extra >= .005:
+        lines.append(("Money he sent that went to more than his half of Extras", extra,
+                      "paid toward Extras and big expenses (or the fund&#39;s shortfall), so it isn&#39;t credit"))
+    other = r["running"] - sum(v for _, v, _ in lines)
+    if abs(other) >= .5:
+        lines.append(("Other adjustment", other, "see Show the full math for every month"))
+    calc = "".join(f'<tr><td><b>{lab}</b><span class="why">{why}</span></td><td class="r num">{sign(v)}</td></tr>' for lab, v, why in lines)
+    end = (f'<b style="color:var(--zuha)">Aneeq owes {m(r["running"], True)}</b>' if r["running"] >= .5 else
+           f'<b style="color:var(--aneeq)">Aneeq has {m(-r["running"], True)} credit</b>' if r["running"] <= -.5 else '<b class="good-t">Settled</b>')
+    skipped = (f'<p class="lg-note">{m(s["skipped"])} of charges this month have no person or no payer yet, so they don&#39;t count here. '
+               'Fix them on This month.</p>') if s["skipped"] >= 1 else ""
+    table = (f'<div class="lg-scroll"><table class="lg-table"><thead><tr><th>Line or big expense</th><th class="r">Zuha paid his share</th>'
+             f'<th class="r">Aneeq paid Zuha&#39;s share</th><th class="r">Adds to his dues</th></tr></thead><tbody>'
+             + ("".join(trs) or '<tr><td colspan=4 class=lg-muted>Neither of you paid the other&#39;s share of anything this month.</td></tr>')
+             + '</tbody></table></div>')
+    return (f'<div class="lg-h2">How {e(mon)}&#39;s dues add up</div>'
+            '<p class="lg-note" style="margin:0 0 8px">Every charge where one of you paid for the other&#39;s share. A shared line counts half; '
+            'a line that belongs to one person counts in full; big expenses use their split. Open a line to see its charges.</p>'
+            + table +
+            '<div class="lg-scroll" style="margin-top:10px"><table class="lg-table"><tbody>' + calc +
+            f'<tr class="tot"><td><b>End of {e(mon)}</b></td><td class="r num">{end}</td></tr></tbody></table></div>' + skipped)
+
+
+def loan_html(L: Ledger, ln: dict) -> str:
+    """The loan, apart from the monthly dues: each amount lent and paid back, with the balance after it."""
+    if not ln["rows"]:
+        return ('<div class="lg-h2">Loan</div><p class="lg-note">No loan yet. To track one, open the transfer on This month (Other charges → '
+                'Money between you), set <b>What is this money?</b> to Loan and Save. It then counts here and not in the monthly dues. '
+                'Mark his repayments the same way.</p>')
+    trs = "".join(f'<tr><td class="num lg-muted" style="white-space:nowrap">{e(x["t"]["date"])}</td><td><b>{e(x["t"]["desc"])}</b>'
+                  f'<span class="why">{e(x["t"].get("account", ""))}</span></td>'
+                  f'<td>{"Zuha lent" if x["kind"] == "lent" else "Aneeq paid back"}</td>'
+                  f'<td class="r num">{("+" if x["kind"] == "lent" else "−") + m(x["amount"], True)}</td>'
+                  f'<td class="r num"><b>{m(x["balance"], True)}</b></td></tr>' for x in reversed(ln["rows"]))
+    return ('<div class="lg-h2">Loan</div><p class="lg-note" style="margin:0 0 8px">Kept apart from the monthly dues: money he sends '
+            'only pays the loan when you mark it Loan.</p>'
+            '<div class="lg-scroll"><table class="lg-table"><thead><tr><th>Date</th><th>Transfer</th><th></th><th class="r">Amount</th>'
+            f'<th class="r">Still owed</th></tr></thead><tbody>{trs}</tbody></table></div>')
 
 
 def settle_breakdown(L: Ledger, rows: list, mo: str | None) -> str:

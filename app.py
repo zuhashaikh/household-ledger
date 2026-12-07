@@ -40,6 +40,7 @@ UNSET, NO_ITEM, NO_LINE = "⚪ Not set", "—", "—"
 # "Apply to" choices for an edit, and "What is this money?" choices for transfers.
 APPLY_ALL, APPLY_ONE = "Every charge from this merchant", "Just this charge"
 MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT = "Money between you", "Zuha's income", "Not between us"
+MONEY_LOAN = "Loan (Zuha to Aneeq, or him paying it back)"
 PAYER_OPTS = {"": None, "Zuha (Chase)": "zuha", "Aneeq (Wells Fargo)": "aneeq", "Joint": "shared"}
 
 
@@ -500,6 +501,9 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
         elif ex and L.not_settle_rule(t) and not t.get("cat_override"):
             x = L.not_settle_rule(t)
             status = f"Not counted in Settle up: {ui.m(x['amount'])} from Aneeq" + (f" for {x['label']}" if x.get("label") else "")
+        elif t.get("loan"):
+            status = ("Loan: counted on Zuha's side only (this is Aneeq's account), not spending" if L.payer_of(t) == "aneeq"
+                      else f"Loan: {'Zuha lent Aneeq' if t['spend'] > 0 else 'Aneeq paid back'} {ui.m(abs(t['spend']), True)} · tracked under Settle up → Loan, not in the monthly dues")
         elif ex and t.get("income"):
             status = "Not spending: marked Zuha's income · doesn't pay down what Aneeq owes"
         elif ex and t.get("not_between"):
@@ -547,7 +551,7 @@ def tx_records(L: Ledger, txns: list[dict]) -> list[dict]:
                             "Amount": t["spend"], "Line": line_val,
                             "Who": (WHO_NAME.get(who, UNSET) if who else UNSET) if not (pj or cb or ex) else NO_ITEM,
                             "Item": t.get("proj_item") or NO_ITEM, "Apply to": APPLY_ALL,
-                            "What is this money?": (MONEY_INCOME if t.get("income") else MONEY_NOT if t.get("not_between")
+                            "What is this money?": (MONEY_LOAN if t.get("loan") else MONEY_INCOME if t.get("income") else MONEY_NOT if t.get("not_between")
                                                     else MONEY_BETWEEN if cb else NO_ITEM),
                             "Why": status, "Note": "; ".join(note)}})
     return out
@@ -602,9 +606,10 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
                                                      help="Every charge from this merchant: your change is remembered and applies to its other charges "
                                                           "too, from this month on. Just this charge: only this row changes."),
         "What is this money?": st.column_config.SelectboxColumn(
-            options=[NO_ITEM, MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT], width="medium",
+            options=[NO_ITEM, MONEY_BETWEEN, MONEY_INCOME, MONEY_NOT, MONEY_LOAN], width="medium",
             help="Money between you counts in Settle up. Zuha's income (e.g. a tax refund Aneeq passed on) and Not between us "
-                 "(e.g. a payment that just mentions Wells Fargo) never count in Settle up."),
+                 "(e.g. a payment that just mentions Wells Fargo) never count in Settle up. Loan: money Zuha lent Aneeq, or him "
+                 "paying it back; tracked on its own on Settle up, not in the monthly dues."),
         "Why": st.column_config.TextColumn(disabled=True, width="large", help="Why this charge is here and who it counts toward"),
         "Note": st.column_config.TextColumn(disabled=True, width="large", help="Anything unusual about this charge")}
     order = list(df.columns)
@@ -670,6 +675,7 @@ def tx_editor(L: Ledger, m: str, rows: list[dict], key: str, save_key: str, comp
             if kind_new != kind_old:
                 ch["income"] = "1" if kind_new == MONEY_INCOME else None
                 ch["not_between"] = "1" if kind_new == MONEY_NOT else None
+                ch["loan"] = "1" if kind_new == MONEY_LOAN else None
             if (new["Item"] or NO_ITEM) != (old["Item"] or NO_ITEM):
                 ch["proj_item"] = None if new["Item"] in (None, "", NO_ITEM) else new["Item"]
             if ch:
