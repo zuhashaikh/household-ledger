@@ -576,6 +576,9 @@ class Ledger:
         c = self.cat_of(t)
         if self.rules["category"].get(c):
             return self.rules["category"][c], "line owner"
+        pay = self.payer_of(t)
+        if pay:  # nobody picked a person: it counts toward whoever's account paid it
+            return pay, "paid from their account"
         return None, "not assigned yet"
 
     def payer_of(self, t: dict) -> str | None:

@@ -228,10 +228,10 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
     groups = ui.line_groups(L, m)
     recs_all = tx_records(L, L.month_txns(m, with_deductions=False, split=False))
     attention = lambda r: r["flags"]["nib"] or not (r["flags"]["who"] or r["flags"]["ex"] or r["flags"]["cb"] or r["flags"]["pj"] or r["flags"]["sp"])
-    needs = sum(1 for r in recs_all if not r["flags"]["nib"] and attention(r))
-    nib = sum(1 for r in recs_all if r["flags"]["nib"])
+    off = [r for r in recs_all if attention(r)]   # spending not on any budget line; it counts toward whoever's account paid
+    off_by = {w: sum(r["t"]["spend"] for r in off if (r["flags"]["who"] or L.payer_of(r["t"])) == w) for w in ("zuha", "aneeq", "shared")}
     dups = L.possible_duplicates(m)
-    html(ui.review_box(groups, needs, nib, len(dups)))
+    html(ui.review_box(groups, len(off), sum(r["t"]["spend"] for r in off), off_by, len(dups)))
     close_month_toggle(L, m, f"close-ov-{m}")
     if st.session_state.get("flash"):
         st.success(st.session_state.pop("flash"))
@@ -275,7 +275,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
 
     # ---- Charges: one list, one home per charge
     html('<div class="lg-h2">Charges</div>')
-    FILTERS = {"Needs attention": attention, "All": lambda r: True,
+    FILTERS = {"Outside the budget": attention, "All": lambda r: True,
                "Big expenses": lambda r: (r["flags"]["pj"] or r["flags"]["hp"]) and not r["flags"]["cb"],
                "Between you": lambda r: r["flags"]["cb"], "Not counted": lambda r: r["flags"]["ex"]}
     counts = {k: sum(1 for r in recs_all if f(r)) for k, f in FILTERS.items()}
@@ -295,7 +295,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
                  + '. Change that under Rules → Taken from pay.</p>')
         view, compact = "line", True
     else:
-        default = "Needs attention" if counts["Needs attention"] else "All"
+        default = "Outside the budget" if counts["Outside the budget"] else "All"
         view = st.segmented_control("Show", list(FILTERS), default=default, key=f"cf-{m}", label_visibility="collapsed",
                                     format_func=lambda k: f"{k} · {counts[k]}") or default
         q = st.text_input("Search", key=f"srch-{m}", placeholder="Search all charges: merchant, line, account",
@@ -304,7 +304,9 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
             rows = [r for r in recs_all if q in f"{r['t']['desc']} {r['c']} {r['t'].get('account', '')}".lower()]
         else:
             rows = [r for r in recs_all if FILTERS[view](r)]
-        notes = {"Needs attention": "Charges with no budget line or no person yet. Give each a Line (or ★ big expense, or 🚫 Don&#39;t count) and a Who.",
+        notes = {"Outside the budget": "Money one of you spent on something that isn&#39;t on any budget line. It counts toward whoever&#39;s account "
+                                      "paid. If it belongs on a line, set its Line (or ★ for a big expense, or 🚫 if it isn&#39;t really spending); "
+                                      "otherwise it stays here as unplanned spending.",
                  "Between you": "Money between you counts in Settle up. If one isn&#39;t, set What is this money? to Zuha&#39;s income, Not between us, or Loan.",
                  "Not counted": "These aren&#39;t household spending, so they stay out of the totals on purpose: card payments (their purchases are "
                                 "counted from the card&#39;s own statement), transfers between your own accounts, income, and anything set to 🚫."}
@@ -319,7 +321,7 @@ def page_month(L: Ledger, m: str, person: str = "zuha"):
                   compact=compact, in_line=bool(sel_line))
     else:
         if not sel_line:
-            html('<p class="lg-note">✓ Nothing here.</p>' if view == "Needs attention" else '<p class="lg-note">No charges here.</p>')
+            html('<p class="lg-note">✓ Nothing here.</p>' if view == "Outside the budget" else '<p class="lg-note">No charges here.</p>')
 
 
 def duplicates_panel(m: str, dups: list):
@@ -507,6 +509,8 @@ def plain_why(L: Ledger, t: dict, line: str, who: str | None, why: str) -> str:
         bits.append(f"Counts toward {name}: store rule")
     elif why == "account rule":
         bits.append(f"Counts toward {name}: everything on this account does")
+    elif why == "paid from their account":
+        bits.append(f"Counts toward {name}: paid from {name}'s account")
     return " · ".join(bits)
 
 

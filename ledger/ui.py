@@ -987,7 +987,7 @@ def big_lifts(L: Ledger, mo: str, n: int = 3, compact: bool = False) -> str:
             'big expenses, budgeted or not. Charges not on a budget line are named by payee, with repeat payments to the same payee added up.</p>')
 
 
-def review_box(groups: list[dict], needs_person: int, not_on_line: int, dups: int = 0) -> str:
+def review_box(groups: list[dict], n_off: int, off_total: float, off_by: dict, dups: int = 0) -> str:
     """A short to-do list for the month: lines that look wrong and charges that need a decision."""
     items = []
     for g in groups:
@@ -1001,10 +1001,10 @@ def review_box(groups: list[dict], needs_person: int, not_on_line: int, dups: in
     if dups:
         items.append(f'<b>{dups} charge{"s" if dups != 1 else ""} may be counted twice</b> (same account, amount and dates from two sources): '
                      'see Possible duplicates just below.')
-    if needs_person:
-        items.append(f'<b>{needs_person} charge{"s" if needs_person != 1 else ""}</b> need a person: see Charges → Needs attention.')
-    if not_on_line:
-        items.append(f'<b>{not_on_line} charge{"s" if not_on_line != 1 else ""}</b> aren&#39;t on a budget line: see Charges → Needs attention.')
+    if n_off:
+        who = " · ".join(f'<span class="dot d-{w}"></span>{"Shared" if w == "shared" else PEOPLE[w]} {m(v)}' for w, v in off_by.items() if abs(v) >= .5)
+        items.append(f'<b>{m(off_total)} spent outside the budget</b> ({n_off} charge{"s" if n_off != 1 else ""}): {who}. '
+                     'Worth a look: see Charges → Outside the budget.')
     if not items:
         return '<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review</span><span style="color:var(--good)">✓ Nothing to check this month.</span></div>'
     return (f'<div class="lg-card" style="margin-top:12px"><span class="lg-eyebrow">To review · {len(items)}</span>'
